@@ -12,7 +12,7 @@ from psycopg_pool import AsyncConnectionPool
 from pydantic import BaseModel, Field
 
 from app.llm.client import Tool
-from app.tools.settlement import settlement_dates
+from app.tools.settlement import settlement_dates, settlement_rule
 
 PLAN_NAMES = {
     "same_day": "same day (sales until 21h)",
@@ -99,7 +99,7 @@ class CustomerTools:
         days_ago = (self._today - day).days
         sales = [s for s in await self._sales(days_ago, days_ago) if s["status"] == "approved"]
 
-        totals: dict[date, dict] = defaultdict(lambda: {"net": 0, "sales": []})
+        totals: dict[date, dict] = defaultdict(lambda: {"net": 0, "sales": [], "rules": set()})
         for sale in sales:
             dates = settlement_dates(
                 sale["sold_at"], sale["method"], sale["installments"], customer["settlement_plan"]
@@ -112,6 +112,9 @@ class CustomerTools:
                 if len(dates) > 1:
                     label += f" (instalment {i + 1} of {len(dates)})"
                 totals[when]["sales"].append(label)
+                totals[when]["rules"].add(
+                    settlement_rule(sale["sold_at"], sale["method"], customer["settlement_plan"])
+                )
         return _dump(
             {
                 "sales_date": day,
@@ -125,10 +128,10 @@ class CustomerTools:
                         "state": "already due" if when <= self._today else "scheduled",
                         "net_amount": brl(entry["net"]),
                         "sales": entry["sales"],
+                        "why_this_date": sorted(entry["rules"]),
                     }
                     for when, entry in sorted(totals.items())
                 ],
-                "dates_consider": "settlement plan, weekends and bank holidays",
                 "note": None if sales else "No approved sales on this date.",
             }
         )

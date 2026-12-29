@@ -6,7 +6,7 @@ import anthropic
 import httpx
 import pytest
 
-from tests.fakes import FakeClaude, cite, message, plan, step, text, tool_use
+from tests.fakes import FakeClaude, cite, cite_web, message, plan, step, text, tool_use
 
 CREDIARIO = "https://www.getnet.net/br/crediario"
 
@@ -274,12 +274,29 @@ async def test_paused_web_search_is_resumed(chat):
                 },
                 stop_reason="pause_turn",
             ),
-            message(text("EUR 1 = BRL 6.")),
+            message(text("EUR 1 = BRL 6.", [cite_web("https://x.test", "EUR 1 = BRL 6")])),
         ],
     )
     assert (await chat(claude)).json()["response"] == "EUR 1 = BRL 6."
     roles = [m["role"] for m in claude.requests("knowledge")[1]["messages"]]
     assert roles == ["user", "assistant"]
+
+
+async def test_web_figures_without_a_citation_are_removed(chat):
+    cited = [cite_web("https://x.test", "Maxima de 31 graus")]
+    claude = FakeClaude(
+        router=[plan(step("knowledge", source="web"))],
+        knowledge=[
+            message(text("High of 31, low of 19.", cited)),
+            message(text("High of 31.")),
+        ],
+    )
+    body = (await chat(claude)).json()
+    assert body["response"] == "High of 31."
+    assert [s["url"] for s in body["sources"]] == ["https://x.test"]
+    correction = claude.requests("knowledge")[1]
+    assert "tools" not in correction
+    assert "cited passage: 19." in correction["messages"][0]["content"]
 
 
 @pytest.mark.parametrize(

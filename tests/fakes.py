@@ -67,6 +67,16 @@ def cite(url: str, title: str = "Page") -> dict:
     }
 
 
+def cite_web(url: str, cited_text: str, title: str = "Page") -> dict:
+    return {
+        "type": "web_search_result_location",
+        "url": url,
+        "title": title,
+        "cited_text": cited_text,
+        "encrypted_index": "x",
+    }
+
+
 def tool_use(name: str, **arguments) -> BetaMessage:
     block = {"type": "tool_use", "id": f"toolu_{name}", "name": name, "input": arguments}
     return message(block, stop_reason="tool_use")

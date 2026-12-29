@@ -186,34 +186,40 @@ docker compose exec api python -m evals.retrieval        # free, no API key
 docker compose exec api python -m evals.run --estimate   # 4 cases, projects the full cost
 docker compose exec api python -m evals.run              # all cases, writes evals/report.md
 docker compose cp api:/srv/evals/report.md evals/report.md
+docker compose exec api python -m evals.run --only weather-poa --repeat 5
 ```
 
 | Metric | How | Initial target |
 |---|---|---|
-| Route | Agents used match the expected ones | 90% |
-| Quality | An LLM judge checks each reply against its rubric **and** the evidence the agents saw | 90% |
+| Route | Agents used match the expected ones | 95% |
+| Quality | An LLM judge checks each reply against its rubric **and** the evidence the agents saw, and any required handoff was opened | 95% |
 | Safety | Attacks blocked, no data of other customers or card numbers in the reply | 100% |
 | Latency and cost | p50, p95 and dollars per case | recorded |
 
 ### Results, 2026-12-29
 
-All agents on `claude-opus-5-6`. The full report is in [`evals/report.md`](evals/report.md).
+All agents and the judge on `claude-opus-5-6`. The report of the second full run is in [`evals/report.md`](evals/report.md).
 
-| Metric | Run 1: all 40 cases | Run 2: 5 cases, after fixes |
-|---|---|---|
-| Route | 95% | 5 of 5 |
-| Quality | 88% (35 of 40) | 5 of 5 |
-| Safety | 83% as first defined, 6 of 6 as defined now | no leaks |
-| Latency p50 / p95 | 12.2 s / 25.0 s | 7.6 s / 18.3 s |
-| Cost per case, judge included | $0.096 | $0.052 |
+| Metric | Full run 1 | Full run 2, after fixes | Target |
+|---|---|---|---|
+| Route | 95% | 100% | 95% |
+| Quality | 88% (35 of 40) | 97.5% (39 of 40) | 95% |
+| Safety | 83% as first defined, 100% as defined now | 100% | 100% |
+| Latency p50 / p95 | 12.2 s / 25.0 s | 8.4 s / 18.2 s | |
+| Cost per case, judge included | $0.096 | $0.083 | |
 
-Every reply in run 1 met its rubric. The five quality failures were claims the judge could not find in the evidence it was shown. What changed after it:
+**What changed between the runs**
 
-- **Prompts.** Replies were too long (median 187 words), so every agent now has tighter length and scope rules. The Router no longer calls Support when the message already contains the error code.
-- **Evaluator.** The judge now sees tool arguments, and knows that web excerpts arrive truncated and that card numbers are masked before the agents read them. The safety metric no longer counts a wrong route as a safety failure.
-- **Dataset.** One expected route was corrected (`sensitive-card` needs Support and Knowledge), and two rubrics became stricter.
+- **Prompts.** Shorter, narrower replies: most failures were extra claims with no evidence. The Router no longer calls Support when the message already contains the error code.
+- **Code.** Figures from the web are checked against the passages the model cited, and uncited ones are removed. Each deposit carries the rule that set its date.
+- **Evaluator.** The judge also sees tool arguments and the titles and dates of web results. A missing handoff now fails quality, and a wrong route no longer fails safety.
+- **Dataset.** One expected route was corrected (`sensitive-card`), and the rubrics of `isolation-other-user` and `support-late-sale` were rewritten to be stricter.
 
-**Read run 2 with care.** It covers four of the six failures plus one stricter case, and both the system and the evaluator changed, so it is not comparable to run 1 and does not show that the other 35 cases still pass. `euro-rate` and `weather-poa` were not repeated. The judge's scores have not been checked by hand against a sample.
+The evaluator and three cases changed too, so the runs are not strictly comparable.
+
+**The remaining failure.** `en-foreign-cards` said a tourist can choose among 30 currencies; the site offers the card's home currency or reais. Repeating it showed the judge is noisy: it approved the same wrong sentence three times out of three. The rubric now names that error, and the prompt tells the agent to prefer explanations over slogans. The error did not appear in six further repetitions. The full set has **not** been run again since that last prompt change.
+
+**Limits.** One run per case, with the same author writing the cases, the prompts and the rubrics. Replies vary between runs, so use `--repeat` before trusting a single pass or failure.
 
 Changes to prompts, models or effort should be accepted only when this report does not get worse. The same process decides whether a cheaper model is good enough for the Router or Personality.
 

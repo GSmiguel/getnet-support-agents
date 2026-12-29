@@ -2,7 +2,7 @@ from datetime import date, datetime
 
 import pytest
 
-from app.tools.settlement import is_business_day, settlement_dates
+from app.tools.settlement import is_business_day, settlement_dates, settlement_rule
 
 
 def dates(when: str, method="credit", installments=1, plan="two_business_days"):
@@ -36,3 +36,10 @@ def test_only_standard_plan_pays_installments_separately():
 
 def test_voucher_takes_15_days():
     assert dates("2026-12-28T10:00", method="voucher", plan="thirty_days") == [date(2027, 1, 12)]
+
+
+def test_rule_explains_the_21h_cutoff():
+    late = settlement_rule(datetime.fromisoformat("2026-12-28T21:40"), "credit", "same_day")
+    on_time = settlement_rule(datetime.fromisoformat("2026-12-28T20:59"), "credit", "same_day")
+    assert "after the 21h cutoff" in late
+    assert "until 21h" in on_time

@@ -55,3 +55,22 @@ def settlement_dates(sold_at: datetime, method: str, installments: int, plan: st
     if plan == "thirty_days":
         return [next_business_day(day + timedelta(days=30))]
     return [next_business_day(day + timedelta(days=31 * n)) for n in range(1, installments + 1)]
+
+
+def settlement_rule(sold_at: datetime, method: str, plan: str) -> str:
+    """Why the dates above are what they are, in words the agent can pass on."""
+    if method == "pix":
+        return "Pix is paid on the day of the sale"
+    if plan == "same_day":
+        if sold_at.time() <= SAME_DAY_CUTOFF:
+            return "same-day plan: sale made until 21h, paid the same day"
+        return "same-day plan: sale made after the 21h cutoff, paid the next day"
+    if plan == "two_business_days":
+        return "paid 2 business days after the sale, skipping weekends and bank holidays"
+    if method == "debit":
+        return "debit is paid 1 business day after the sale"
+    if method == "voucher":
+        return f"voucher is paid {VOUCHER_DAYS} days after the sale, moved to a business day"
+    if plan == "thirty_days":
+        return "paid 30 days after the sale, moved to a business day"
+    return "one deposit per instalment, 31 days apart, each moved to a business day"

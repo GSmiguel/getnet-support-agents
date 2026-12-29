@@ -1,11 +1,17 @@
+import logging
+from datetime import timedelta
+
 from pydantic import BaseModel, Field
 
 from app.agents.base import Unresolved, task_prompt
 from app.agents.contracts import AgentResult, Request, Step
-from app.agents.prompts import load
+from app.agents.prompts import load, quoted
+from app.guardrails.output import unsupported_figures
 from app.llm.client import LLM, ModelConfig, Tool
 from app.rag.chunking import extract_error_codes
 from app.rag.retriever import Passage, Retriever
+
+logger = logging.getLogger(__name__)
 
 
 class SearchArgs(BaseModel):
@@ -80,10 +86,38 @@ class KnowledgeAgent:
             [search, unresolved.tool()],
             [self._web_search],
         )
+        answer = run.text
+        if step.knowledge_source == "web":
+            answer = await self._drop_uncited_figures(request, answer, run.excerpts)
         return AgentResult(
             "knowledge",
             "unresolved" if unresolved.reason else "answered",
-            run.text,
+            answer,
             run.sources,
             calls + run.tool_calls,
         )
+
+    async def _drop_uncited_figures(
+        self, request: Request, answer: str, excerpts: list[str]
+    ) -> str:
+        """Live figures (rates, temperatures) must be traceable to a passage the model cited."""
+        nearby = [f"{request.now + timedelta(days=d):%Y-%m-%d %-d %-m}" for d in range(-1, 3)]
+        known = [*excerpts, *nearby, request.message]
+        figures = unsupported_figures(answer, known)
+        if not figures:
+            return answer
+        logger.warning("knowledge.uncited_figures", extra={"figures": figures})
+        prompt = "\n\n".join(
+            [
+                "Rewrite this answer in the same language, without searching. These figures are "
+                f"not in any cited passage: {', '.join(figures)}. Remove them and whatever depends "
+                "on them. Keep what the passages support, with its date and source name. If the "
+                "main figure is gone, say it could not be confirmed.",
+                quoted("answer", answer),
+                quoted("cited_passages", "\n".join(excerpts) or "none"),
+            ]
+        )
+        run = await self._llm.run_agent("knowledge", self._config, load("knowledge"), prompt)
+        if remaining := unsupported_figures(run.text, known):
+            logger.warning("knowledge.uncited_figures_kept", extra={"figures": remaining})
+        return run.text

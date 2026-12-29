@@ -58,6 +58,7 @@ class AgentRun:
     text: str
     sources: list[Source] = field(default_factory=list)
     tool_calls: list[str] = field(default_factory=list)
+    excerpts: list[str] = field(default_factory=list)  # passages the model cited
 
 
 def _final_text(content: list) -> tuple[str, list[Source]]:
@@ -160,15 +161,22 @@ class LLM:
         params = {"tools": definitions} if definitions else {}
         messages: list[dict] = [{"role": "user", "content": content}]
         calls: list[str] = []
+        excerpts: list[str] = []
 
         for _ in range(self._max_turns):
             response = await self._create(name, config, system, messages=messages, **params)
             calls += [b.name for b in response.content if b.type == "server_tool_use"]
+            excerpts += [
+                f"{c.title or ''}: {c.cited_text}"
+                for b in response.content
+                if b.type == "text"
+                for c in b.citations or []
+            ]
             if response.stop_reason == "end_turn":
                 text, sources = _final_text(response.content)
                 if not text:
                     raise LLMError("empty answer")
-                return AgentRun(text, sources, calls)
+                return AgentRun(text, sources, calls, excerpts)
             if response.stop_reason not in ("tool_use", "pause_turn"):
                 raise LLMError(f"stopped early: {response.stop_reason}")
 
