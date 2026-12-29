@@ -1,0 +1,195 @@
+"""Customer Support tools.
+
+user_id is bound by the application when the tools are created. It is not a tool argument, so
+no prompt can make the model read another customer's data.
+"""
+
+import json
+from collections import defaultdict
+from datetime import date, datetime, timedelta
+
+from psycopg_pool import AsyncConnectionPool
+from pydantic import BaseModel, Field
+
+from app.llm.client import Tool
+from app.tools.settlement import settlement_dates
+
+PLAN_NAMES = {
+    "same_day": "same day (sales until 21h)",
+    "two_business_days": "2 business days",
+    "thirty_days": "30 days",
+    "standard": "standard terms (each credit instalment about 31 days apart)",
+}
+NOT_FOUND = json.dumps({"error": "No Getnet account was found for this user."})
+
+
+class NoArgs(BaseModel):
+    pass
+
+
+class SettlementArgs(BaseModel):
+    sales_date: date | None = Field(
+        description="Day the sales were made, YYYY-MM-DD. Null means yesterday."
+    )
+
+
+class TransactionsArgs(BaseModel):
+    days_back: int = Field(description="How many days to look back, 0 (today only) to 30.")
+    only_declined: bool = Field(description="True to list only declined sales.")
+
+
+def brl(cents: int) -> str:
+    whole, fraction = divmod(cents, 100)
+    return f"R$ {whole:,}".replace(",", ".") + f",{fraction:02d}"
+
+
+def _dump(value: object) -> str:
+    return json.dumps(value, ensure_ascii=False, default=str)
+
+
+class CustomerTools:
+    def __init__(self, pool: AsyncConnectionPool, user_id: str, now: datetime):
+        self._pool = pool
+        self._user_id = user_id
+        self._today = now.date()
+
+    async def _fetch(self, sql: str, **params) -> list[dict]:
+        async with self._pool.connection() as conn:
+            cursor = await conn.execute(sql, {"user_id": self._user_id, **params})
+            return await cursor.fetchall()
+
+    async def _customer(self) -> dict | None:
+        rows = await self._fetch("SELECT * FROM customers WHERE user_id = %(user_id)s")
+        return rows[0] if rows else None
+
+    async def _sales(self, oldest: int, newest: int) -> list[dict]:
+        rows = await self._fetch(
+            "SELECT * FROM demo_transactions WHERE user_id = %(user_id)s"
+            " AND days_ago BETWEEN %(newest)s AND %(oldest)s ORDER BY days_ago, at_time",
+            oldest=oldest,
+            newest=newest,
+        )
+        for row in rows:
+            day = self._today - timedelta(days=row["days_ago"])
+            row["sold_at"] = datetime.combine(day, row["at_time"])
+        return rows
+
+    async def profile(self, _: NoArgs) -> str:
+        customer = await self._customer()
+        if not customer:
+            return NOT_FOUND
+        account = customer["settlement_account"]
+        return _dump(
+            {
+                "name": customer["name"],
+                "business": customer["business_name"],
+                "account_status": customer["status"],
+                "settlement_plan": PLAN_NAMES[customer["settlement_plan"]],
+                "receiving_account": f"{customer['settlement_bank']} {account}"
+                if account
+                else "none registered: deposits cannot be made until one is added",
+            }
+        )
+
+    async def settlement(self, args: SettlementArgs) -> str:
+        customer = await self._customer()
+        if not customer:
+            return NOT_FOUND
+        day = args.sales_date or self._today - timedelta(days=1)
+        days_ago = (self._today - day).days
+        sales = [s for s in await self._sales(days_ago, days_ago) if s["status"] == "approved"]
+
+        totals: dict[date, dict] = defaultdict(lambda: {"net": 0, "sales": []})
+        for sale in sales:
+            dates = settlement_dates(
+                sale["sold_at"], sale["method"], sale["installments"], customer["settlement_plan"]
+            )
+            net = sale["amount_cents"] - sale["fee_cents"]
+            share, remainder = divmod(net, len(dates))
+            for i, when in enumerate(dates):
+                totals[when]["net"] += share + (remainder if i == 0 else 0)
+                label = f"{sale['method']} {brl(sale['amount_cents'])} at {sale['at_time']:%H:%M}"
+                if len(dates) > 1:
+                    label += f" (instalment {i + 1} of {len(dates)})"
+                totals[when]["sales"].append(label)
+        return _dump(
+            {
+                "sales_date": day,
+                "settlement_plan": PLAN_NAMES[customer["settlement_plan"]],
+                "account_status": customer["status"],
+                "receiving_account_registered": bool(customer["settlement_account"]),
+                "deposits": [
+                    {
+                        "date": when,
+                        "weekday": f"{when:%A}",
+                        "state": "already due" if when <= self._today else "scheduled",
+                        "net_amount": brl(entry["net"]),
+                        "sales": entry["sales"],
+                    }
+                    for when, entry in sorted(totals.items())
+                ],
+                "dates_consider": "settlement plan, weekends and bank holidays",
+                "note": None if sales else "No approved sales on this date.",
+            }
+        )
+
+    async def transactions(self, args: TransactionsArgs) -> str:
+        if not await self._customer():
+            return NOT_FOUND
+        rows = await self._sales(max(0, min(args.days_back, 30)), 0)
+        if args.only_declined:
+            rows = [r for r in rows if r["status"] == "declined"]
+        return _dump(
+            [
+                {
+                    "id": r["id"],
+                    "when": f"{r['sold_at']:%Y-%m-%d %H:%M}",
+                    "amount": brl(r["amount_cents"]),
+                    "method": r["method"],
+                    "installments": r["installments"],
+                    "status": r["status"],
+                    "terminal_error_code": r["error_code"],
+                    "decline_reason": r["decline_reason"],
+                }
+                for r in rows
+            ]
+        )
+
+    async def terminals(self, _: NoArgs) -> str:
+        if not await self._customer():
+            return NOT_FOUND
+        rows = await self._fetch("SELECT * FROM terminals WHERE user_id = %(user_id)s ORDER BY id")
+        return _dump([{k: v for k, v in row.items() if k != "user_id"} for row in rows])
+
+    def tools(self) -> list[Tool]:
+        return [
+            Tool(
+                "get_customer_profile",
+                "Account status, settlement plan and (masked) receiving bank account of the "
+                "customer who is writing.",
+                NoArgs,
+                self.profile,
+            ),
+            Tool(
+                "get_settlement_schedule",
+                "Exact deposit dates and net amounts for the customer's approved sales of one "
+                "day, already counting business days and holidays. Use it for any question about "
+                "when money arrives; never calculate dates yourself.",
+                SettlementArgs,
+                self.settlement,
+            ),
+            Tool(
+                "get_recent_transactions",
+                "The customer's recent sales with status, decline reason and the error code shown "
+                "on the terminal. Use it when a sale failed or the customer asks about a sale.",
+                TransactionsArgs,
+                self.transactions,
+            ),
+            Tool(
+                "get_terminal_status",
+                "The customer's card machines: model, online or offline, connection, signal, "
+                "battery, last error code and minutes since last contact.",
+                NoArgs,
+                self.terminals,
+            ),
+        ]

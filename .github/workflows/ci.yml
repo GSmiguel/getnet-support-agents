@@ -1,0 +1,44 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: getnet
+          POSTGRES_PASSWORD: getnet
+          POSTGRES_DB: getnet
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U getnet" --health-interval 3s --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgresql://getnet:getnet@localhost:5432/getnet
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --frozen
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run pytest -q
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: echo "ANTHROPIC_API_KEY=unused-in-ci" > .env
+      - run: docker compose up --build --detach --wait --wait-timeout 600 db api
+      - name: Health, index and retrieval quality
+        run: |
+          curl --fail --silent http://localhost:8000/ready
+          docker compose exec -T api python -m evals.retrieval --min-hit5 0.9
+      - if: failure()
+        run: docker compose logs
