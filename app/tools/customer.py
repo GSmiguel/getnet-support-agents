@@ -11,16 +11,22 @@ from datetime import date, datetime, timedelta
 from psycopg_pool import AsyncConnectionPool
 from pydantic import BaseModel, Field
 
+from app.guardrails.messages import CHANNELS
 from app.llm.client import Tool
 from app.tools.settlement import settlement_dates, settlement_rule
 
 PLAN_NAMES = {
     "same_day": "same day (sales until 21h)",
-    "two_business_days": "2 business days",
+    "two_business_days": "2 business days (credit and voucher)",
     "thirty_days": "30 days",
     "standard": "standard terms (each credit instalment about 31 days apart)",
 }
-NOT_FOUND = json.dumps({"error": "No Getnet account was found for this user."})
+NOT_FOUND = json.dumps(
+    {"error": "No Getnet account was found for this user.", "official_channels": CHANNELS}
+)
+
+
+NO_BANK_ACCOUNT = "none registered: deposits cannot be made until one is added"
 
 
 class NoArgs(BaseModel):
@@ -43,6 +49,19 @@ def brl(cents: int) -> str:
     return f"R$ {whole:,}".replace(",", ".") + f",{fraction:02d}"
 
 
+def fee(sale: dict) -> dict:
+    """What this sale cost. A declined sale has no fee, which is not the same as a 0% fee."""
+    if sale["status"] != "approved":
+        return {"fee": None, "fee_percent": None}
+    percent = 100 * sale["fee_cents"] / sale["amount_cents"]
+    return {"fee": brl(sale["fee_cents"]), "fee_percent": f"{percent:.2f}%".replace(".", ",")}
+
+
+def receiving_account(customer: dict) -> str:
+    account = customer["settlement_account"]
+    return f"{customer['settlement_bank']} {account}" if account else NO_BANK_ACCOUNT
+
+
 def _dump(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, default=str)
 
@@ -52,6 +71,7 @@ class CustomerTools:
         self._pool = pool
         self._user_id = user_id
         self._today = now.date()
+        self._time = now.time()
 
     async def _fetch(self, sql: str, **params) -> list[dict]:
         async with self._pool.connection() as conn:
@@ -63,11 +83,16 @@ class CustomerTools:
         return rows[0] if rows else None
 
     async def _sales(self, oldest: int, newest: int) -> list[dict]:
+        # Demo sales of "today" whose time has not come yet count as yesterday's.
         rows = await self._fetch(
-            "SELECT * FROM demo_transactions WHERE user_id = %(user_id)s"
-            " AND days_ago BETWEEN %(newest)s AND %(oldest)s ORDER BY days_ago, at_time",
+            "SELECT * FROM (SELECT id, at_time, amount_cents, fee_cents, method, installments,"
+            " status, error_code, decline_reason,"
+            " days_ago + (days_ago = 0 AND at_time > %(time)s)::int AS days_ago"
+            " FROM demo_transactions WHERE user_id = %(user_id)s) AS sales"
+            " WHERE days_ago BETWEEN %(newest)s AND %(oldest)s ORDER BY days_ago, at_time",
             oldest=oldest,
             newest=newest,
+            time=self._time,
         )
         for row in rows:
             day = self._today - timedelta(days=row["days_ago"])
@@ -78,16 +103,13 @@ class CustomerTools:
         customer = await self._customer()
         if not customer:
             return NOT_FOUND
-        account = customer["settlement_account"]
         return _dump(
             {
                 "name": customer["name"],
                 "business": customer["business_name"],
                 "account_status": customer["status"],
                 "settlement_plan": PLAN_NAMES[customer["settlement_plan"]],
-                "receiving_account": f"{customer['settlement_bank']} {account}"
-                if account
-                else "none registered: deposits cannot be made until one is added",
+                "receiving_account": receiving_account(customer),
             }
         )
 
@@ -98,6 +120,11 @@ class CustomerTools:
         day = args.sales_date or self._today - timedelta(days=1)
         days_ago = (self._today - day).days
         sales = [s for s in await self._sales(days_ago, days_ago) if s["status"] == "approved"]
+
+        def state(when: date) -> str:
+            if not customer["settlement_account"]:
+                return "cannot be made: no receiving account registered"
+            return "date reached" if when <= self._today else "scheduled"
 
         totals: dict[date, dict] = defaultdict(lambda: {"net": 0, "sales": [], "rules": set()})
         for sale in sales:
@@ -120,12 +147,12 @@ class CustomerTools:
                 "sales_date": day,
                 "settlement_plan": PLAN_NAMES[customer["settlement_plan"]],
                 "account_status": customer["status"],
-                "receiving_account_registered": bool(customer["settlement_account"]),
+                "receiving_account": receiving_account(customer),
                 "deposits": [
                     {
                         "date": when,
                         "weekday": f"{when:%A}",
-                        "state": "already due" if when <= self._today else "scheduled",
+                        "state": state(when),
                         "net_amount": brl(entry["net"]),
                         "sales": entry["sales"],
                         "why_this_date": sorted(entry["rules"]),
@@ -151,6 +178,7 @@ class CustomerTools:
                     "method": r["method"],
                     "installments": r["installments"],
                     "status": r["status"],
+                    **fee(r),
                     "terminal_error_code": r["error_code"],
                     "decline_reason": r["decline_reason"],
                 }
@@ -183,8 +211,9 @@ class CustomerTools:
             ),
             Tool(
                 "get_recent_transactions",
-                "The customer's recent sales with status, decline reason and the error code shown "
-                "on the terminal. Use it when a sale failed or the customer asks about a sale.",
+                "The customer's recent sales with status, fee charged, decline reason and error "
+                "code shown on the terminal. Use it when a sale failed, or when the customer asks "
+                "about a sale or about their own fee.",
                 TransactionsArgs,
                 self.transactions,
             ),

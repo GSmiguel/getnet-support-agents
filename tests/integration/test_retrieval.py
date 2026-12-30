@@ -57,3 +57,17 @@ async def test_index_is_rebuilt_only_when_something_changed(database_url, databa
     page["sections"][0]["text"] = "Outro texto."
     snapshot.write_text(json.dumps(page))
     assert await build_index(info, snapshot, FakeEmbedder()) == 1
+
+
+async def test_brazilian_page_outranks_the_global_site(retriever):
+    # The /en page matches the words better; the /br page is the one that applies.
+    results = await retriever.search("chargeback dispute")
+    assert [r.url.split("getnet.net")[1] for r in results[:2]] == [
+        "/br/get-ajuda/chargeback",
+        "/en/chargeback",
+    ]
+
+
+async def test_one_page_cannot_fill_the_results(retriever):
+    results = await retriever.search("split marketplace")
+    assert sum(r.url.endswith("/br/split") for r in results) == 2

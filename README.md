@@ -14,16 +14,16 @@ flowchart LR
     R --> E[Escalation<br/>human agent]
     S -.->|what it found| K
     S -.->|not solved| E
-    K --> P[Personality]
-    S --> P
-    E --> P
+    K & S -->|two answers| P[Personality]
     P --> O([Reply])
+    K & S -->|one answer| O
+    E -->|protocol| O
 ```
 
 1. Code masks card numbers, CPFs and passwords.
 2. The **Router** plans which agents to call, up to 3 steps. Unsafe or off-topic messages stop here.
 3. Code runs the plan: in parallel when steps are independent, in order when one needs another's result.
-4. **Personality** merges the answers into one reply. Code rejects it if it contains a number or link the agents did not provide.
+4. One answer goes straight to the customer. When there are two, **Personality** merges them. Code rejects the merge if it contains a number or link that neither the agents nor the customer wrote.
 
 For *"My card machine is showing a transaction decline error"*, Support finds error code ADQ 4-91 in the customer's sales, Knowledge finds the help page for that code, and the customer gets the cause and the steps in one reply.
 
@@ -50,13 +50,15 @@ Customers are fictional: `cliente1988`, `cliente2001`, `cliente3050` and `client
 ## Tests
 
 ```bash
-uv run pytest    # 68 tests; no API key or Docker needed
+uv run pytest    # 251 tests; no API key or Docker needed
 ```
 
 ## Main choices
 
 - **Anthropic SDK, no agent framework:** the flow is small and easier to read and test as plain Python.
 - **The model plans, code executes:** order, timeouts, dates and data access do not depend on the model.
+- **No improvising:** all agents share the [same rules](prompts/guidelines.md): state only what a source says, and say so when something is missing. Code checks every number against what the agent received.
+- **One voice:** agents share a [voice guide](prompts/voice.md), so a single answer needs no rewrite, and no rewrite can change what it means.
 - **Customer isolation:** the model never chooses the `user_id`, so no message can make it read another account.
 - **One Postgres** for search, customers and tickets.
 - **LLM tools:** the agents use Claude's structured outputs, tool use, citations and web search. The project itself was built with Claude Code.
@@ -83,16 +85,16 @@ flowchart LR
     R --> E[Escalation<br/>atendente humano]
     S -.->|o que encontrou| K
     S -.->|não resolveu| E
-    K --> P[Personality]
-    S --> P
-    E --> P
+    K & S -->|duas respostas| P[Personality]
     P --> O([Resposta])
+    K & S -->|uma resposta| O
+    E -->|protocolo| O
 ```
 
 1. O código mascara números de cartão, CPFs e senhas.
 2. O **Router** planeja quais agentes chamar, em até 3 passos. Mensagens inseguras ou fora do assunto param aqui.
 3. O código executa o plano: em paralelo quando os passos são independentes, em ordem quando um precisa do resultado do outro.
-4. O **Personality** junta tudo em uma só resposta. O código a rejeita se ela tiver um número ou link que os agentes não forneceram.
+4. Uma resposta só vai direto ao cliente. Quando há duas, o **Personality** as junta. O código rejeita a junção se ela tiver um número ou link que nem os agentes nem o cliente escreveram.
 
 Para *"My card machine is showing a transaction decline error"*, o Support encontra o código ADQ 4-91 nas vendas do cliente, o Knowledge acha a página de ajuda desse código, e o cliente recebe a causa e os passos em uma única resposta.
 
@@ -119,13 +121,15 @@ Os clientes são fictícios: `cliente1988`, `cliente2001`, `cliente3050` e `clie
 ## Testes
 
 ```bash
-uv run pytest    # 68 testes; sem chave de API nem Docker
+uv run pytest    # 251 testes; sem chave de API nem Docker
 ```
 
 ## Principais escolhas
 
 - **SDK da Anthropic, sem framework de agentes:** o fluxo é pequeno e mais fácil de ler e testar em Python comum.
 - **O modelo planeja, o código executa:** ordem, tempos limite, datas e acesso a dados não dependem do modelo.
+- **Sem improviso:** todos os agentes seguem as [mesmas regras](prompts/guidelines.md): afirmar só o que uma fonte diz e avisar quando falta algo. O código confere cada número com o que o agente recebeu.
+- **Uma só voz:** os agentes seguem um [guia de voz](prompts/voice.md) comum, então uma resposta única dispensa reescrita, e nenhuma reescrita muda o sentido dela.
 - **Isolamento entre clientes:** o modelo nunca escolhe o `user_id`, então nenhuma mensagem o faz ler outra conta.
 - **Um só Postgres** para busca, clientes e chamados.
 - **Ferramentas de LLM:** os agentes usam saídas estruturadas, ferramentas, citações e busca web do Claude. O próprio projeto foi construído com o Claude Code.

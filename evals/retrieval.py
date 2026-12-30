@@ -5,6 +5,7 @@ import asyncio
 import json
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from app.config import get_settings
 from app.db.pool import create_pool
@@ -16,6 +17,11 @@ DATASET = Path(__file__).parent / "dataset.jsonl"
 
 def load_cases() -> list[dict]:
     return [json.loads(line) for line in DATASET.read_text().splitlines() if line]
+
+
+def rank(urls: list[str], expected: list[str]) -> int | None:
+    """Position of the first page that answers the question. Expected pages are exact paths."""
+    return next((i for i, u in enumerate(urls, 1) if urlsplit(u).path in expected), None)
 
 
 async def main() -> None:
@@ -32,11 +38,11 @@ async def main() -> None:
             misses = []
             for case in cases:
                 urls = [p.url for p in await retriever.search(case[field], 5)]
-                ranks = [i for i, u in enumerate(urls) if any(e in u for e in case["urls"])]
-                hit1 += bool(ranks and ranks[0] == 0)
-                hit5 += bool(ranks)
-                reciprocal += 1 / (ranks[0] + 1) if ranks else 0
-                if not ranks:
+                position = rank(urls, case["urls"])
+                hit1 += position == 1
+                hit5 += position is not None
+                reciprocal += 1 / position if position else 0
+                if not position:
                     misses.append(f"{case['id']}: got {[u.rsplit('/', 1)[-1] for u in urls]}")
             n = len(cases)
             print(

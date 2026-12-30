@@ -77,6 +77,35 @@ def cite_web(url: str, cited_text: str, title: str = "Page") -> dict:
     }
 
 
+def fetched_page(url: str, content: str) -> dict:
+    """What the API returns when the model opens a page with web_fetch."""
+    source = {"type": "text", "media_type": "text/plain", "data": content}
+    document = {"type": "document", "title": "Page", "source": source, "citations": None}
+    return {
+        "type": "web_fetch_tool_result",
+        "tool_use_id": "srvtoolu_fetch",
+        "content": {
+            "type": "web_fetch_result",
+            "url": url,
+            "retrieved_at": None,
+            "content": document,
+        },
+    }
+
+
+def cite_page(cited_text: str, title: str = "Page") -> dict:
+    """A citation of a fetched page: the whole passage, with no URL."""
+    return {
+        "type": "char_location",
+        "document_index": 0,
+        "document_title": title,
+        "file_id": None,
+        "start_char_index": 0,
+        "end_char_index": len(cited_text),
+        "cited_text": cited_text,
+    }
+
+
 def tool_use(name: str, **arguments) -> BetaMessage:
     block = {"type": "tool_use", "id": f"toolu_{name}", "name": name, "input": arguments}
     return message(block, stop_reason="tool_use")

@@ -37,6 +37,7 @@ class Tool:
     description: str
     args: type[BaseModel]
     handler: Callable[[Any], Awaitable[str | list[dict]]]
+    final: bool = False  # the run ends once this succeeds: no text is needed after it
 
     def definition(self) -> dict:
         return {
@@ -59,6 +60,31 @@ class AgentRun:
     sources: list[Source] = field(default_factory=list)
     tool_calls: list[str] = field(default_factory=list)
     excerpts: list[str] = field(default_factory=list)  # passages the model cited
+    evidence: list[str] = field(default_factory=list)  # what our tools returned
+
+
+def _excerpt(citation) -> str:
+    """The cited passage, preceded by its title. Fetched pages name the title differently."""
+    title = getattr(citation, "title", None) or getattr(citation, "document_title", None)
+    return f"{title or ''}: {citation.cited_text}"
+
+
+def _evidence(block, result: dict) -> list[str]:
+    """What a tool call established: its result, and the numbers it was asked for (a period).
+
+    Text the model wrote as an argument is not evidence, nor is an error that repeats it.
+    """
+    if result.get("is_error"):
+        return []
+    content = result["content"]
+    if not isinstance(content, str):
+        content = "\n".join(as_text(c) for c in content)
+    return [content, *(str(v) for v in block.input.values() if type(v) is int)]
+
+
+def as_text(search_result: dict) -> str:
+    passages = "\n".join(c["text"] for c in search_result["content"])
+    return f"{search_result['title']}\n{passages}"
 
 
 def _final_text(content: list) -> tuple[str, list[Source]]:
@@ -162,21 +188,19 @@ class LLM:
         messages: list[dict] = [{"role": "user", "content": content}]
         calls: list[str] = []
         excerpts: list[str] = []
+        evidence: list[str] = []
 
         for _ in range(self._max_turns):
             response = await self._create(name, config, system, messages=messages, **params)
             calls += [b.name for b in response.content if b.type == "server_tool_use"]
             excerpts += [
-                f"{c.title or ''}: {c.cited_text}"
-                for b in response.content
-                if b.type == "text"
-                for c in b.citations or []
+                _excerpt(c) for b in response.content if b.type == "text" for c in b.citations or []
             ]
             if response.stop_reason == "end_turn":
                 text, sources = _final_text(response.content)
                 if not text:
                     raise LLMError("empty answer")
-                return AgentRun(text, sources, calls, excerpts)
+                return AgentRun(text, sources, calls, excerpts, evidence)
             if response.stop_reason not in ("tool_use", "pause_turn"):
                 raise LLMError(f"stopped early: {response.stop_reason}")
 
@@ -185,6 +209,10 @@ class LLM:
                 requested = [b for b in response.content if b.type == "tool_use"]
                 calls += [b.name for b in requested]
                 results = await asyncio.gather(*(self._run_tool(registry, b) for b in requested))
+                for block, result in zip(requested, results, strict=True):
+                    evidence += _evidence(block, result)
+                    if not result.get("is_error") and registry[block.name].final:
+                        return AgentRun("", [], calls, excerpts, evidence)
                 messages.append({"role": "user", "content": results})
         raise LLMError(f"no answer after {self._max_turns} turns")
 
