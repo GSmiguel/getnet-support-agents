@@ -17,10 +17,9 @@ class PersonalityAgent:
     A single answer is not rewritten: every rewrite is a chance to change what it means.
     """
 
-    def __init__(self, llm: LLM, config: ModelConfig, model_timeout_s: float):
+    def __init__(self, llm: LLM, config: ModelConfig):
         self._llm = llm
         self._config = config
-        self._model_timeout_s = model_timeout_s
 
     async def rewrite(self, request: Request, results: list[AgentResult]) -> str:
         draft = "\n\n".join(r.text for r in results)
@@ -34,7 +33,7 @@ class PersonalityAgent:
             ]
         )
         try:
-            async with asyncio.timeout(self._model_timeout_s):
+            async with asyncio.timeout_at(request.deadline):
                 run = await self._llm.run_agent(
                     "personality", self._config, load("personality"), prompt
                 )

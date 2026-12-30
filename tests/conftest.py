@@ -3,13 +3,14 @@ import json
 import logging
 import os
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import httpx
 import psycopg
 import pytest
 
+from app.api.auth import Tokens
 from app.api.main import create_app
 from app.config import Settings
 from app.db.pool import migrate, seed
@@ -17,6 +18,7 @@ from app.rag.index import build_index
 from tests.fakes import FakeClaude, FakeEmbedder
 
 NOW = datetime(2026, 12, 29, 10, 0, tzinfo=ZoneInfo("America/Sao_Paulo"))  # a Tuesday
+SECRET = "test-secret-with-at-least-32-characters"
 
 PAGES = [
     (
@@ -106,13 +108,16 @@ def sql(database):
             return cursor.fetchall() if cursor.description else None
 
     run("DELETE FROM handoffs")
+    run("DELETE FROM rate_limits")
+    run("DELETE FROM conversations")
     return run
 
 
 @asynccontextmanager
 async def http_client(database_url, claude=None, **overrides):
     """The real HTTP app with a scripted Claude."""
-    settings = Settings(_env_file=None, database_url=database_url, **overrides)
+    defaults = {"auth_secret": SECRET, "rate_limit_per_minute": 10_000}
+    settings = Settings(_env_file=None, database_url=database_url, **defaults | overrides)
     app = create_app(settings, claude or FakeClaude(), FakeEmbedder(), clock=lambda: NOW)
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
@@ -120,13 +125,26 @@ async def http_client(database_url, claude=None, **overrides):
             yield client
 
 
+def bearer(subject, role="customer", ttl=timedelta(minutes=5), secret=SECRET) -> dict:
+    return {"Authorization": f"Bearer {Tokens(secret).issue(subject, role, ttl)}"}
+
+
 @pytest.fixture
 def chat(database, sql):
     """Send one message and return the HTTP response."""
 
-    async def send(claude, message="hello", user_id="cliente1988", **overrides):
+    async def send(
+        claude,
+        message="hello",
+        user_id="cliente1988",
+        conversation_id=None,
+        headers=None,
+        **overrides,
+    ):
+        headers = bearer(user_id or "nobody") if headers is None else headers
         async with http_client(database, claude, **overrides) as client:
-            return await client.post("/chat", json={"message": message, "user_id": user_id})
+            body = {"message": message, "user_id": user_id, "conversation_id": conversation_id}
+            return await client.post("/chat", json=body, headers=headers)
 
     return send
 

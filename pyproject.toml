@@ -19,6 +19,7 @@ dependencies = [
   "opentelemetry-exporter-otlp-proto-http>=1.28",
   "holidays>=0.60",
   "python-dateutil>=2.9",
+  "pyjwt>=2.10",
 ]
 
 [dependency-groups]

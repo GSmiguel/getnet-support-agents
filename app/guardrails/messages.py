@@ -55,6 +55,14 @@ _MESSAGES = {
         "es": "El caso está marcado como urgente. Por seguridad, cambia tu contraseña en la "
         "aplicación oficial y no compartas contraseñas ni códigos con nadie.",
     },
+    "with_human": {
+        "pt": "Sua mensagem foi entregue ao atendente que está com o seu caso. A resposta chega "
+        "nesta conversa. Protocolo: **{protocol}**.",
+        "en": "Your message was delivered to the agent handling your case. The answer will arrive "
+        "in this conversation. Protocol number: **{protocol}**.",
+        "es": "Tu mensaje fue entregado al agente que lleva tu caso. La respuesta llegará en esta "
+        "conversación. Número de protocolo: **{protocol}**.",
+    },
     "handoff": {
         "pt": "Encaminhei seu caso para um atendente, que vai continuar o atendimento. "
         "Protocolo: **{protocol}**.",

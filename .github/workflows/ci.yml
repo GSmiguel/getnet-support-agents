@@ -34,7 +34,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: echo "ANTHROPIC_API_KEY=unused-in-ci" > .env
+      - run: |
+          echo "ANTHROPIC_API_KEY=unused-in-ci" > .env
+          echo "AUTH_SECRET=$(openssl rand -hex 32)" >> .env
       - run: docker compose up --build --detach --wait --wait-timeout 600 db api
       - name: Health, index and retrieval quality
         run: |

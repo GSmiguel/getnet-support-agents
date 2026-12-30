@@ -61,6 +61,7 @@ class AgentRun:
     tool_calls: list[str] = field(default_factory=list)
     excerpts: list[str] = field(default_factory=list)  # passages the model cited
     evidence: list[str] = field(default_factory=list)  # what our tools returned
+    pages: list[str] = field(default_factory=list)  # full text of the web pages opened and cited
 
 
 def _excerpt(citation) -> str:
@@ -80,6 +81,20 @@ def _evidence(block, result: dict) -> list[str]:
     if not isinstance(content, str):
         content = "\n".join(as_text(c) for c in content)
     return [content, *(str(v) for v in block.input.values() if type(v) is int)]
+
+
+def _opened_page(block) -> str:
+    """The text of a page opened with web_fetch. "" for a page that failed or is not text."""
+    if block.type != "web_fetch_tool_result" or block.content.type != "web_fetch_result":
+        return ""
+    source = block.content.content.source
+    return source.data if source.type == "text" else ""
+
+
+def _cited(page: str, passages: list[str]) -> bool:
+    """A citation of an opened page has no URL, only the passage, so the passage is looked up."""
+    text = " ".join(page.split())
+    return any(p and p in text for p in (" ".join(p.split()) for p in passages))
 
 
 def as_text(search_result: dict) -> str:
@@ -189,18 +204,22 @@ class LLM:
         calls: list[str] = []
         excerpts: list[str] = []
         evidence: list[str] = []
+        pages: list[str] = []
+        passages: list[str] = []
 
         for _ in range(self._max_turns):
             response = await self._create(name, config, system, messages=messages, **params)
             calls += [b.name for b in response.content if b.type == "server_tool_use"]
-            excerpts += [
-                _excerpt(c) for b in response.content if b.type == "text" for c in b.citations or []
-            ]
+            citations = [c for b in response.content if b.type == "text" for c in b.citations or []]
+            excerpts += map(_excerpt, citations)
+            passages += [c.cited_text for c in citations if c.type == "char_location"]
+            pages += filter(None, map(_opened_page, response.content))
             if response.stop_reason == "end_turn":
                 text, sources = _final_text(response.content)
                 if not text:
                     raise LLMError("empty answer")
-                return AgentRun(text, sources, calls, excerpts, evidence)
+                cited = [p for p in pages if _cited(p, passages)]
+                return AgentRun(text, sources, calls, excerpts, evidence, cited)
             if response.stop_reason not in ("tool_use", "pause_turn"):
                 raise LLMError(f"stopped early: {response.stop_reason}")
 

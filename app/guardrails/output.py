@@ -26,6 +26,7 @@ _DATE = re.compile(
     rf"\b\d{{1,2}}\s(?:de\s)?{_MONTH}[a-zç]*|\b20\d\d\b",
     re.I,
 )
+_CLOCK_TIME = re.compile(r"\b\d{1,2}[:h]\d{2}(?::\d{2})?(?:min)?\b")
 _THOUSANDS = re.compile(r"[1-9]\d{0,2}(?:([.,])\d{3})(?:\1\d{3})*")
 
 
@@ -111,6 +112,18 @@ def without_figures(text: str, figures: list[str]) -> str:
         if kept or not line.strip():
             lines.append(" ".join(kept))
     return "\n".join(lines).strip()
+
+
+def lost_its_point(answer: str, cut: str) -> bool:
+    """Whether cutting figures took the opening sentence, which holds the answer, and left none.
+
+    What remains then is a source and a date, which say nothing on their own."""
+
+    def opening(text: str) -> str:
+        return text.replace("**", "")[:12]
+
+    figures = _numbers(_CLOCK_TIME.sub("", _DATE.sub("", cut)))
+    return not figures and opening(answer) != opening(cut)
 
 
 def invented_facts(source: str, rewrite: str) -> list[str]:

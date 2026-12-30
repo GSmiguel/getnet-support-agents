@@ -3,15 +3,23 @@
 import asyncio
 import logging
 import time
-from collections.abc import Callable
-from dataclasses import dataclass, field
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Literal, Protocol
+from uuid import UUID
 
-from app.agents.contracts import AgentName, AgentResult, Request, RoutePlan, Step
+from app.agents.contracts import (
+    AgentName,
+    AgentResult,
+    Message,
+    Request,
+    RoutePlan,
+    Step,
+)
 from app.agents.personality import PersonalityAgent
 from app.agents.router import RouterAgent
-from app.errors import LLMRefusal
+from app.errors import LLMError, LLMRefusal
 from app.guardrails import pii
 from app.guardrails.messages import text_for
 from app.llm.client import Source
@@ -30,11 +38,23 @@ class Agent(Protocol):
 @dataclass
 class ChatResult:
     response: str
-    status: Literal["ok", "degraded", "blocked"]
+    status: Literal["ok", "degraded", "blocked", "with_human"]
     agents_used: list[str]
     sources: list[Source] = field(default_factory=list)
     handoff: Handoff | None = None
     tool_calls: list[str] = field(default_factory=list)
+    language: str = "pt"
+
+
+@dataclass(frozen=True)
+class TimeLimits:
+    """Seconds. Limits that only bound each part add up to more than the customer waits, so every
+    step also respects what is left of the request."""
+
+    router_s: float
+    step_s: float
+    closing_s: float
+    total_s: float
 
 
 def group_steps(steps: list[Step]) -> list[list[Step]]:
@@ -54,20 +74,33 @@ class Orchestrator:
         agents: dict[AgentName, Agent],
         personality: PersonalityAgent,
         clock: Callable[[], datetime],
-        step_timeout_s: float,
+        limits: TimeLimits,
     ):
         self._router = router
         self._agents = agents
         self._personality = personality
         self._clock = clock
-        self._step_timeout_s = step_timeout_s
+        self._limits = limits
 
-    async def handle(self, message: str, user_id: str) -> ChatResult:
+    async def handle(
+        self,
+        message: str,
+        user_id: str,
+        history: Sequence[Message] = (),
+        conversation_id: UUID | None = None,
+    ) -> ChatResult:
         started = time.perf_counter()
-        masked = pii.mask(message)
-        request = Request(message=masked.text, user_id=user_id, now=self._clock())
+        masked = pii.mask_input(message)
+        request = Request(
+            message=masked.text,
+            user_id=user_id,
+            now=self._clock(),
+            history=history,
+            conversation_id=conversation_id,
+        )
         result = await self._process(request)
         result.response = pii.mask(result.response).text
+        result.language = request.language
         logger.info(
             "chat.completed",
             extra={
@@ -83,18 +116,22 @@ class Orchestrator:
         return result
 
     async def _process(self, request: Request) -> ChatResult:
+        end = asyncio.get_running_loop().time() + self._limits.total_s
         try:
             with span("router") as current:
-                plan = await self._router.route(request)
+                async with asyncio.timeout(self._limits.router_s):
+                    plan = await self._router.route(request)
                 current.set_attribute("route.safety", plan.safety)
                 current.set_attribute("route.agents", [s.agent for s in plan.steps])
         except LLMRefusal:
             return ChatResult(text_for("unsafe", request.language), "blocked", ["router"])
+        except TimeoutError as error:
+            raise LLMError("the router timed out") from error
         request.language = plan.language
         if plan.safety != "ok":
             return ChatResult(text_for(plan.safety, plan.language), "blocked", ["router"])
 
-        results = await self._execute(request, plan)
+        results = await self._execute(request, plan, end)
         answers = [r for r in results if r.text]
         if not answers:
             unavailable = text_for("unavailable", request.language)
@@ -104,7 +141,9 @@ class Orchestrator:
         merged = len(drafts) > 1
         if merged:
             with span("personality"):
-                body = await self._personality.rewrite(request, drafts)
+                soon = asyncio.get_running_loop().time() + self._limits.closing_s
+                last = replace(request, deadline=min(end, soon))
+                body = await self._personality.rewrite(last, drafts)
         else:
             body = "".join(r.text for r in drafts)
         return ChatResult(
@@ -133,16 +172,31 @@ class Orchestrator:
             notices.append(text_for("offer_human", request.language))
         return notices
 
-    async def _execute(self, request: Request, plan: RoutePlan) -> list[AgentResult]:
+    def _time_for_step(self, end: float, keep: float) -> float:
+        left = end - asyncio.get_running_loop().time() - keep
+        return max(0, min(self._limits.step_s, left))
+
+    @staticmethod
+    def _findings_for(step: Step, results: list[AgentResult]) -> list[AgentResult]:
+        """Account data goes only to a step that needs it, and never to one that searches the web:
+        what an agent has read can end up in a search query."""
+        if not step.needs_previous_result or step.knowledge_source == "web":
+            return []
+        return list(results)
+
+    async def _execute(self, request: Request, plan: RoutePlan, end: float) -> list[AgentResult]:
         # A handoff always goes last, so the human receives what the other agents found.
         steps = [s for s in plan.steps if s.agent != "escalation"]
         escalation = next((s for s in plan.steps if s.agent == "escalation"), None)
 
         results: list[AgentResult] = []
         for group in group_steps(steps):
-            previous = list(results)
+            limit = self._time_for_step(end, keep=self._limits.closing_s)
             results += await asyncio.gather(
-                *(self._run_step(request, step, previous) for step in group)
+                *(
+                    self._run_step(request, step, self._findings_for(step, results), limit)
+                    for step in group
+                )
             )
         if escalation is None and self._needs_human(results):
             escalation = Step(
@@ -153,7 +207,9 @@ class Orchestrator:
                 needs_previous_result=True,
             )
         if escalation:
-            results.append(await self._run_step(request, escalation, list(results)))
+            # Part of the closing time is left for merging the drafts.
+            limit = self._time_for_step(end, keep=self._limits.closing_s / 3)
+            results.append(await self._run_step(request, escalation, list(results), limit))
         return results
 
     @staticmethod
@@ -162,12 +218,14 @@ class Orchestrator:
         return any(r.agent == "customer_support" and r.status != "answered" for r in results)
 
     async def _run_step(
-        self, request: Request, step: Step, previous: list[AgentResult]
+        self, request: Request, step: Step, previous: list[AgentResult], limit: float
     ) -> AgentResult:
         """One agent failing must not take down the others."""
+        # The agent is told to finish earlier than it is stopped, so it can return what it has.
+        request = replace(request, deadline=asyncio.get_running_loop().time() + limit * 0.9)
         with span(f"agent.{step.agent}") as current:
             try:
-                async with asyncio.timeout(self._step_timeout_s):
+                async with asyncio.timeout(limit):
                     result = await self._agents[step.agent].run(request, step, previous)
             except Exception as error:
                 current.record_exception(error)

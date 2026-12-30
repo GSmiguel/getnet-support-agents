@@ -6,12 +6,13 @@ import pytest
 
 from app.agents.prompts import PROMPTS, load
 from app.guardrails.messages import text_for
-from tests.fakes import FakeClaude, message, plan, step, text, tool_use
+from tests.fakes import FakeClaude, cite, message, plan, step, text, tool_use
 
 SALES = tool_use("get_recent_transactions", days_back=30, only_declined=False)
 SCHEDULE = tool_use("get_settlement_schedule", sales_date=None)
 CUT = text_for("partly_unconfirmed", "en")
 SHARED = ("guidelines", "voice")
+PAGE = "https://www.getnet.net/br/crediario"
 DOWN = anthropic.APIConnectionError(request=httpx.Request("POST", "http://x"))
 
 
@@ -75,7 +76,7 @@ async def test_getnet_answer_needs_the_figure_on_the_page(chat):
     claude = FakeClaude(
         router=[plan(step("knowledge", query="parcelas crediário"))],
         knowledge=[
-            message(text("Up to 48 installments. Usually 77 for companies.")),
+            message(text("Up to 48 installments. Usually 77 for companies.", [cite(PAGE)])),
             message(text("Up to 48 installments.")),
         ],
     )
@@ -87,8 +88,8 @@ async def test_text_the_model_wrote_in_a_tool_call_is_not_a_source(chat):
         router=[plan(step("knowledge", query="crediário"))],
         knowledge=[
             tool_use("search_knowledge_base", query="crediário 77 parcelas"),
-            message(text("Up to 77 installments.")),
-            message(text("Up to 77 installments.")),
+            message(text("Up to 77 installments.", [cite(PAGE)])),
+            message(text("Up to 77 installments.", [cite(PAGE)])),
         ],
     )
     expected = f"{text_for('unconfirmed', 'en')}\n\n{text_for('offer_human', 'en')}"

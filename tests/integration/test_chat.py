@@ -47,7 +47,7 @@ async def test_knowledge_question_returns_answer_with_cited_source(chat):
 async def test_web_question_skips_the_knowledge_base(chat):
     claude = FakeClaude(
         router=[plan(step("knowledge", source="web", query="weather Porto Alegre"))],
-        knowledge=[message(text("Sunny."))],
+        knowledge=[message(text("Sunny.", [cite_web("https://x.test", "Sol")]))],
     )
     await chat(claude)
     request = claude.requests("knowledge")[0]
@@ -85,7 +85,7 @@ async def test_support_finding_drives_the_knowledge_search(chat):
             tool_use("get_recent_transactions", days_back=1, only_declined=True),
             message(text("Two sales were declined with code ADQ 4-91.")),
         ],
-        knowledge=[message(text("Press Função, then 38."))],
+        knowledge=[message(text("Press Função, then 38.", [cite(CREDIARIO)]))],
     )
     body = (await chat(claude, "My machine shows a decline error")).json()
 
@@ -98,14 +98,14 @@ async def test_support_finding_drives_the_knowledge_search(chat):
 async def test_independent_steps_run_in_parallel(chat):
     both_running = asyncio.Barrier(2)
 
-    async def reply(value):
+    async def reply(value, citations=None):
         async with asyncio.timeout(5):  # would expire if the steps ran one after the other
             await both_running.wait()
-        return message(text(value))
+        return message(text(value, citations))
 
     claude = FakeClaude(
         router=[plan(step("knowledge"), step("customer_support"))],
-        knowledge=lambda _: reply("Answer A."),
+        knowledge=lambda _: reply("Answer A.", [cite(CREDIARIO)]),
         customer_support=lambda _: reply("Answer B."),
     )
     body = (await chat(claude)).json()
@@ -152,7 +152,13 @@ async def test_explicit_handoff_creates_one_ticket_even_if_repeated(chat, sql):
         return FakeClaude(
             router=[plan(step("escalation"))],
             escalation=[
-                tool_use("create_handoff", category="other", priority="normal", summary="Quer."),
+                tool_use(
+                    "create_handoff",
+                    continues=None,
+                    category="other",
+                    priority="normal",
+                    summary="Quer.",
+                ),
             ],
         )
 
@@ -209,7 +215,7 @@ async def test_slow_agent_times_out_with_a_useful_message(chat):
         await asyncio.sleep(30)
 
     claude = FakeClaude(router=[plan(step("knowledge"))], knowledge=slow)
-    body = (await chat(claude, step_timeout_s=0.2)).json()
+    body = (await chat(claude, step_timeout_s=0.3)).json()
     assert body["status"] == "degraded"
     assert "0800-648-8000" in body["response"]
 
@@ -227,7 +233,7 @@ async def test_router_retries_malformed_output_once(chat):
             message(text("{"), stop_reason="schema_enforcement_failed"),
             plan(step("knowledge")),
         ],
-        knowledge=[message(text("Fine."))],
+        knowledge=[message(text("Fine.", [cite(CREDIARIO)]))],
     )
     assert (await chat(claude)).json()["response"] == "Fine."
 
@@ -249,7 +255,7 @@ async def test_safety_refusal_from_the_api_is_a_blocked_reply(chat):
 async def test_invented_number_in_the_rewrite_is_discarded(chat):
     claude = FakeClaude(
         router=[plan(step("knowledge"), step("customer_support"))],
-        knowledge=[message(text("The fee is 3,15%."))],
+        knowledge=[message(text("The fee is 3,15%.", [cite(CREDIARIO)]))],
         customer_support=[message(text("Machine is online."))],
         personality=[message(text("The fee is only 2,99%! Machine is online."))],
     )
@@ -341,6 +347,58 @@ async def test_figure_cut_from_the_excerpt_is_confirmed_on_the_page(chat):
     assert [s["url"] for s in body["sources"]] == ["https://x.test"]
 
 
+async def test_a_page_opened_and_cited_confirms_its_other_figures(chat):
+    """The model cites one row for the whole sentence. The other figures are on the same page."""
+    page = "| Dia 31 | garoa moderada |\n| Minima | 20,1 |\n| Maxima | 23,6 |\n| Chuva | 92% |"
+    answer = "Drizzle tomorrow: 20.1 to 23.6 degrees, 92% chance of rain."
+    claude = FakeClaude(
+        router=[plan(step("knowledge", source="web"))],
+        knowledge=[
+            message(text(answer, [cite_web("https://x.test", "Previsao do tempo")])),
+            message(
+                fetched_page("https://x.test", page),
+                text(answer, [cite_page("garoa moderada | | Minima")]),
+            ),
+        ],
+    )
+    assert (await chat(claude)).json()["response"] == answer
+
+
+async def test_a_page_opened_but_not_cited_confirms_nothing(chat):
+    claude = FakeClaude(
+        router=[plan(step("knowledge", source="web"))],
+        knowledge=[
+            message(text("High of 31. Low of 19.", [cite_web("https://x.test", "Maxima de 31")])),
+            message(
+                fetched_page("https://other.test", "Minima de 19 em outra cidade"),
+                fetched_page("https://x.test", "Maxima de 31 graus."),
+                text("High of 31. Low of 19.", [cite_page("Maxima de 31 graus.")]),
+            ),
+        ],
+    )
+    assert (await chat(claude)).json()["response"] == "High of 31." + CUT
+
+
+async def test_a_source_and_a_date_are_not_an_answer(chat):
+    """A forecast lost its figures, and the reply was only where they came from."""
+    answer = "Drizzle, 20 to 23 degrees.\n\nThis is from Jovem Pan, dated 30/12/2026 at 07:04."
+    cited = [cite_web("https://x.test", "Atualizado 30/12/2026 07:04")]
+    claude = FakeClaude(
+        router=[plan(step("knowledge", source="web"))],
+        knowledge=[message(text(answer, cited)), message(text(answer, cited))],
+    )
+    response = (await chat(claude)).json()["response"]
+    assert response == f"{text_for('unconfirmed', 'en')}\n\n{text_for('offer_human', 'en')}"
+
+
+async def test_an_answer_that_is_a_date_survives_the_cut(chat):
+    cited = [cite_web("https://x.test", "Carnaval: 9 de fevereiro de 2027")]
+    answer = message(text("It falls on February 9, 2027. That is 405 days away.", cited))
+    claude = FakeClaude(router=[plan(step("knowledge", source="web"))], knowledge=[answer, answer])
+    response = (await chat(claude)).json()["response"]
+    assert response == "It falls on February 9, 2027." + CUT
+
+
 async def test_opening_the_page_is_not_enough_without_a_citation(chat):
     page = "Maxima de 31 graus. Minima de 19 graus."
     claude = FakeClaude(
@@ -353,12 +411,14 @@ async def test_opening_the_page_is_not_enough_without_a_citation(chat):
     assert (await chat(claude)).json()["response"] == "High of 31." + CUT
 
 
-async def test_figures_without_any_source_open_no_page(chat):
+async def test_web_answer_without_any_source_opens_no_page(chat):
     claude = FakeClaude(
         router=[plan(step("knowledge", source="web"))],
-        knowledge=[message(text("High of 35.")), message(text("I could not confirm it."))],
+        knowledge=[message(text("High of 35.")), message(text("Sunny, I think."))],
     )
-    assert (await chat(claude)).json()["response"] == "I could not confirm it."
+    body = (await chat(claude)).json()
+    assert body["response"].startswith(text_for("unconfirmed", "en"))
+    assert body["sources"] == []
     assert [t["name"] for t in claude.requests("knowledge")[1]["tools"]] == ["web_search"]
 
 
@@ -422,11 +482,11 @@ async def test_draft_is_sent_when_personality_hangs(chat):
 
     claude = FakeClaude(
         router=[plan(step("knowledge", query="parcelas crediário"), step("customer_support"))],
-        knowledge=[message(text("Up to 48 installments."))],
+        knowledge=[message(text("Up to 48 installments.", [cite(CREDIARIO)]))],
         customer_support=[message(text("Machine is online."))],
         personality=hang,
     )
-    response = await chat(claude, step_timeout_s=0.4)
+    response = await chat(claude, closing_timeout_s=0.4)
     assert response.json()["response"] == "Up to 48 installments.\n\nMachine is online."
 
 
@@ -460,14 +520,15 @@ async def test_unanswered_general_question_is_flagged_but_not_escalated(chat, sq
     claude = FakeClaude(
         router=[plan(step("knowledge"))],
         knowledge=[
+            tool_use("search_knowledge_base", query="crediário"),
             tool_use("report_unresolved", reason="Not on the site."),
-            message(text("The site does not mention it.")),
+            message(text("I did not find it.")),
         ],
     )
     body = (await chat(claude)).json()
     assert body["handoff"] is None
     offer = text_for("offer_human", "en")
-    assert body["response"] == f"The site does not mention it.\n\n{offer}"
+    assert body["response"] == f"I did not find it.\n\n{offer}"
     assert sql("SELECT count(*) FROM handoffs") == [(0,)]
 
 
@@ -488,7 +549,7 @@ async def test_ticket_does_not_trigger_a_rewrite_and_is_never_lost(chat):
     """The protocol is added by code after the merge, so no rewrite can drop it."""
     claude = FakeClaude(
         router=[plan(step("knowledge"), step("customer_support"), step("escalation"))],
-        knowledge=[message(text("Answer A."))],
+        knowledge=[message(text("Answer A.", [cite(CREDIARIO)]))],
         customer_support=[message(text("Answer B."))],
         escalation=[
             tool_use("create_handoff", category="other", priority="normal", summary="Quer.")
@@ -566,7 +627,8 @@ async def test_uncited_figure_never_reaches_the_customer(chat, rewrite, expected
 
 async def test_web_search_has_a_usage_limit(chat):
     claude = FakeClaude(
-        router=[plan(step("knowledge", source="web"))], knowledge=[message(text("Sunny."))]
+        router=[plan(step("knowledge", source="web"))],
+        knowledge=[message(text("Sunny.", [cite_web("https://x.test", "Sol")]))],
     )
     await chat(claude, web_search_max_uses=2)
     tools = {t["name"]: t for t in claude.requests("knowledge")[0]["tools"]}

@@ -1,3 +1,4 @@
+from app.agents.base import earlier_messages
 from app.agents.contracts import Request, RoutePlan
 from app.agents.prompts import load, quoted
 from app.errors import LLMError
@@ -18,7 +19,7 @@ class RouterAgent:
             "router",
             self._config,
             load("router"),
-            quoted("user_message", request.message),
+            "\n\n".join([*earlier_messages(request), quoted("user_message", request.message)]),
             RoutePlan,
         )
         if plan.safety == "ok" and not plan.steps:

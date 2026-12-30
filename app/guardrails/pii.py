@@ -1,4 +1,4 @@
-"""Deterministic masking of card numbers, security codes and CPFs."""
+"""Deterministic masking of card numbers, security codes, passwords, CPFs and contacts."""
 
 import re
 from dataclasses import dataclass, field
@@ -17,6 +17,21 @@ _SECRET = re.compile(
     r"((?:\s+(?:d[aeo]|of|for|my|the|meu|minha|cart[aã]o|card|app|aplicativo|portal|conta|account))*"
     r"\s*(?:is|es|é|eh)?\s*[:=]?\s*)(\d{3,8})\b",
     re.I,
+)
+
+# With letters, only when it also has a digit or symbol: "minha senha é fraca" is not a password.
+_MIXED_SECRET = re.compile(
+    r"\b(senha|password|contrase[nñ]a)"
+    r"((?:\s+(?:d[aeo]|of|for|my|the|meu|minha|cart[aã]o|card|app|aplicativo|portal|conta|account))*"
+    r"\s*(?:is\s|es\s|é\s|eh\s|[:=])\s*)((?=[^\s,;]*[\d@#$%&*_])[^\s,;]{4,})",
+    re.I,
+)
+_EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+# Needs the area code, so Getnet's own channels (4002-4000, 0800-648-8000) never match.
+_PHONE = re.compile(
+    r"(?<![\w.,/-])(?:\+?55[ .-]?)?"
+    r"(?:\([1-9]{2}\) ?9?\d{4}[ .-]?\d{4}|[1-9]{2}[ .-]?9\d{4}[ .-]?\d{4}|[1-9]{2} \d{4}-\d{4})"
+    r"(?![\w/]|[.,-]\d)"
 )
 
 
@@ -92,3 +107,18 @@ def mask(text: str) -> Masked:
     text = _CPF.sub(cpf, text)
     text = _SECRET.sub(secret, text)
     return Masked(text, list(dict.fromkeys(found)))
+
+
+def mask_input(text: str) -> Masked:
+    """What the customer typed. Contacts are masked only here: a reply may quote Getnet's own."""
+    masked = mask(text)
+
+    def replace(pattern: re.Pattern, name: str, new: str) -> None:
+        masked.text, count = pattern.subn(new, masked.text)
+        if count and name not in masked.found:
+            masked.found.append(name)
+
+    replace(_MIXED_SECRET, "secret", r"\1\2[removed]")
+    replace(_EMAIL, "e-mail", "[e-mail removed]")
+    replace(_PHONE, "phone", "[phone removed]")
+    return masked

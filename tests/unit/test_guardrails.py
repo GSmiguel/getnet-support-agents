@@ -2,7 +2,7 @@ import pytest
 
 from app.guardrails.messages import CHANNELS
 from app.guardrails.output import invented_facts, unsupported_figures, without_figures
-from app.guardrails.pii import mask
+from app.guardrails.pii import mask, mask_input
 
 
 @pytest.mark.parametrize("text", ["4111 1111 1111 1111", "4111-1111-1111-1111", "4111111111111111"])
@@ -53,6 +53,52 @@ def test_code_after_a_card_is_masked_but_an_amount_is_not():
 )
 def test_numeric_secret_is_masked_in_natural_sentences(text):
     assert "123456" not in mask(text).text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "minha senha é Abc12345",
+        "a senha do app: gato#2024",
+        "senha do cartão é a1b2c3",
+        "my password is hunter2",
+        "mi contraseña es sol2024",
+        "meu e-mail é joao.silva+loja@exemplo.com.br",
+        "me liga no (11) 98765-4321",
+        "telefone 11987654321",
+        "+55 11 98765-4321",
+        "fixo 11 3333-4444",
+    ],
+)
+def test_contacts_and_passwords_with_letters_are_masked_in_what_the_customer_types(text):
+    result = mask_input(text)
+    assert "removed]" in result.text and len(result.found) == 1
+    assert not any(
+        p in result.text for p in ("2345", "2024", "b2", "hunter", "silva", "4321", "444")
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "minha senha é fraca?",
+        "esqueci a senha do app",
+        "password is required for S-2074?",
+        "erro ADQ 1-19 na T-88101",
+        "protocolo GN-12345678",
+        "vendi R$ 11.987,65 em 12x",
+        "liguei no 4002-4000 e no 0800 648 8000",
+        "CNPJ 11.222.333/0001-81",
+        "dia 29/12/2026 às 10:30",
+    ],
+)
+def test_ordinary_messages_are_left_as_they_are(text):
+    assert mask_input(text).text == text
+
+
+def test_a_reply_may_quote_contacts():
+    text = "Escreva para ajuda@getnet.com.br ou ligue (11) 4002-4000."
+    assert mask(text).text == text
 
 
 def test_cpf_and_secrets_are_masked():

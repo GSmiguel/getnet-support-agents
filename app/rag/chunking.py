@@ -1,6 +1,7 @@
 import re
 from dataclasses import dataclass, field
 
+from app.rag.fees import label_fees
 from app.rag.parser import Section
 
 MAX_CHARS = 1500
@@ -52,7 +53,7 @@ def chunk_sections(title: str, sections: list[Section]) -> list[Chunk]:
             chunks.append(Chunk(pending_heading or title, pending, codes))
         pending_heading, pending = "", ""
 
-    for section in sections:
+    for section in label_fees(sections):
         for part in _split(section.text):
             leaf = section.heading
             block = f"## {leaf}\n{part}" if leaf else part
