@@ -39,6 +39,8 @@ def build_orchestrator(
 ) -> Orchestrator:
     llm = LLM(client, settings.max_tokens, settings.max_agent_turns)
     zone = ZoneInfo(settings.timezone)
+    # Agents with a fallback that needs no model get half a step, so there is time left to use it.
+    model_timeout_s = settings.step_timeout_s / 2
     return Orchestrator(
         router=RouterAgent(llm, ModelConfig(settings.router_model, settings.router_effort)),
         agents={
@@ -48,18 +50,25 @@ def build_orchestrator(
                 Retriever(pool, embedder),
                 settings.retrieval_top_k,
                 settings.web_search_max_uses,
+                model_timeout_s,
             ),
             "customer_support": CustomerSupportAgent(
-                llm, ModelConfig(settings.support_model, settings.support_effort), pool
+                llm,
+                ModelConfig(settings.support_model, settings.support_effort),
+                pool,
+                model_timeout_s,
             ),
             "escalation": EscalationAgent(
                 llm,
                 ModelConfig(settings.escalation_model, settings.escalation_effort),
                 HandoffQueue(pool),
+                model_timeout_s,
             ),
         },
         personality=PersonalityAgent(
-            llm, ModelConfig(settings.personality_model, settings.personality_effort)
+            llm,
+            ModelConfig(settings.personality_model, settings.personality_effort),
+            model_timeout_s,
         ),
         clock=clock or (lambda: datetime.now(zone)),
         step_timeout_s=settings.step_timeout_s,

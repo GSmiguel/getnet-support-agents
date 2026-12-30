@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import os
+from contextlib import asynccontextmanager
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -13,7 +14,7 @@ from app.api.main import create_app
 from app.config import Settings
 from app.db.pool import migrate, seed
 from app.rag.index import build_index
-from tests.fakes import FakeEmbedder
+from tests.fakes import FakeClaude, FakeEmbedder
 
 NOW = datetime(2026, 12, 29, 10, 0, tzinfo=ZoneInfo("America/Sao_Paulo"))  # a Tuesday
 
@@ -42,6 +43,20 @@ PAGES = [
         "blog",
         "O crediário permite parcelar em até 48x com o emissor do cartão.",
     ),
+    (
+        "https://www.getnet.net/br/get-ajuda/chargeback",
+        "Chargeback",
+        "help",
+        "Chargeback: o portador contesta uma compra.",
+    ),
+    ("https://www.getnet.net/en/chargeback", "Chargeback", "help", "Chargeback dispute."),
+    (
+        "https://www.getnet.net/br/split",
+        "Split",
+        "product",
+        # Long enough to become four chunks of the same page.
+        *(f"Split marketplace {i}. " + f"Texto de apoio {i}. " * 25 for i in range(4)),
+    ),
 ]
 
 
@@ -65,12 +80,12 @@ def database(database_url, tmp_path_factory):
         {
             "url": url,
             "title": title,
-            "locale": "br",
+            "locale": url.split("/")[3],
             "doc_type": doc_type,
             "fetched_at": "2026-12-29",
-            "sections": [{"heading": title, "text": body}],
+            "sections": [{"heading": title, "text": body} for body in bodies],
         }
-        for url, title, doc_type, body in PAGES
+        for url, title, doc_type, *bodies in PAGES
     ]
     snapshot.write_text("\n".join(json.dumps(r) for r in records))
 
@@ -94,17 +109,24 @@ def sql(database):
     return run
 
 
+@asynccontextmanager
+async def http_client(database_url, claude=None, **overrides):
+    """The real HTTP app with a scripted Claude."""
+    settings = Settings(_env_file=None, database_url=database_url, **overrides)
+    app = create_app(settings, claude or FakeClaude(), FakeEmbedder(), clock=lambda: NOW)
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            yield client
+
+
 @pytest.fixture
 def chat(database, sql):
-    """Send a message through the real HTTP app with a scripted Claude."""
+    """Send one message and return the HTTP response."""
 
     async def send(claude, message="hello", user_id="cliente1988", **overrides):
-        settings = Settings(_env_file=None, database_url=database, **overrides)
-        app = create_app(settings, claude, FakeEmbedder(), clock=lambda: NOW)
-        async with app.router.lifespan_context(app):
-            transport = httpx.ASGITransport(app=app)
-            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-                return await client.post("/chat", json={"message": message, "user_id": user_id})
+        async with http_client(database, claude, **overrides) as client:
+            return await client.post("/chat", json={"message": message, "user_id": user_id})
 
     return send
 

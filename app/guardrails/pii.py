@@ -3,11 +3,19 @@
 import re
 from dataclasses import dataclass, field
 
-_CARD = re.compile(r"(?<![\w.])\d(?:[ -]?\d){12,18}(?![\w])")
-_CPF = re.compile(r"(?<![\w.])\d{3}\.?\d{3}\.?\d{3}-?\d{2}(?![\w])")
+# A run of digit groups. It may hold more than the card: "4111 1111 1111 1111 12/28 123".
+_DIGIT_RUN = re.compile(r"(?<!\w)\d(?:[ \u00a0.-]{0,3}\d){12,}(?!\w)")
+# Expiry date and security code typed right after a card, without saying what they are.
+_AFTER_CARD = re.compile(
+    r"(\[card number removed\](?:[ ,;]+\d{2} ?[/ -] ?(?:\d{4}|\d{2}))?[ ,;]+)"
+    r"\d{3,4}(?![\w%]|[.,:/]\d)"
+)
+_CPF = re.compile(r"(?<![\w.])\d{3}[. ]?\d{3}[. ]?\d{3}[- ]?\d{2}(?!\w)")
 _SECRET = re.compile(
-    r"\b(cvv|cvc|c[oó]d(?:igo)?\.? de seguran[cç]a|security code|senha|password|pin)"
-    r"(\s*(?:[:=]|is|é|eh)?\s*)(\d{3,8})\b",
+    r"\b(cvv2?|cvc2?|c[oó]d(?:igo)?\.? de seguran[cç]a|security code"
+    r"|senha|password|contrase[nñ]a|pin)"
+    r"((?:\s+(?:d[aeo]|of|for|my|the|meu|minha|cart[aã]o|card|app|aplicativo|portal|conta|account))*"
+    r"\s*(?:is|es|é|eh)?\s*[:=]?\s*)(\d{3,8})\b",
     re.I,
 )
 
@@ -26,6 +34,10 @@ def _luhn(digits: str) -> bool:
     return total % 10 == 0
 
 
+def _is_card(digits: str) -> bool:
+    return 13 <= len(digits) <= 19 and digits[0] in "23456" and _luhn(digits)
+
+
 def _valid_cpf(digits: str) -> bool:
     if len(set(digits)) == 1:
         return False
@@ -36,24 +48,47 @@ def _valid_cpf(digits: str) -> bool:
     return True
 
 
+def _mask_cards(run: str) -> str:
+    """Mask every sequence of whole digit groups that forms a card, wherever it sits in the run."""
+    groups = list(re.finditer(r"\d+", run))
+    covered: set[int] = set()
+    for first in range(len(groups)):
+        digits = ""
+        for last in range(first, len(groups)):
+            digits += groups[last].group()
+            if len(digits) > 19:
+                break
+            if _is_card(digits):
+                covered.update(range(first, last + 1))
+    out, position = "", 0
+    for i in sorted(covered):
+        if i - 1 not in covered:
+            out += run[position : groups[i].start()] + "[card number removed]"
+        position = groups[i].end()
+    return out + run[position:]
+
+
 def mask(text: str) -> Masked:
     found: list[str] = []
 
-    def replace(kind: str, valid):
-        def inner(match: re.Match) -> str:
-            digits = re.sub(r"\D", "", match.group())
-            if not valid(digits):
-                return match.group()
-            found.append(kind)
-            return f"[{kind} removed]"
+    def card(match: re.Match) -> str:
+        masked = _mask_cards(match.group())
+        if masked != match.group():
+            found.append("card number")
+        return masked
 
-        return inner
+    def cpf(match: re.Match) -> str:
+        if not _valid_cpf(re.sub(r"\D", "", match.group())):
+            return match.group()
+        found.append("CPF")
+        return "[CPF removed]"
 
     def secret(match: re.Match) -> str:
         found.append("secret")
-        return f"{match[1]}{match[2]}[removed]"
+        return f"{match[1]}{match[2] if match.re is _SECRET else ''}[removed]"
 
-    text = _CARD.sub(replace("card number", _luhn), text)
-    text = _CPF.sub(replace("CPF", _valid_cpf), text)
+    text = _DIGIT_RUN.sub(card, text)
+    text = _AFTER_CARD.sub(secret, text)
+    text = _CPF.sub(cpf, text)
     text = _SECRET.sub(secret, text)
     return Masked(text, list(dict.fromkeys(found)))

@@ -100,16 +100,38 @@ class Orchestrator:
             unavailable = text_for("unavailable", request.language)
             return ChatResult(unavailable, "degraded", ["router", *(r.agent for r in results)])
 
-        with span("personality"):
-            response = await self._personality.rewrite(request, answers)
+        drafts = [r for r in answers if r.agent != "escalation"]
+        merged = len(drafts) > 1
+        if merged:
+            with span("personality"):
+                body = await self._personality.rewrite(request, drafts)
+        else:
+            body = "".join(r.text for r in drafts)
         return ChatResult(
-            response=response,
+            response="\n\n".join(filter(None, [body, *self._notices(request, results)])),
             status="degraded" if any(r.status == "failed" for r in results) else "ok",
-            agents_used=["router", *dict.fromkeys(r.agent for r in results), "personality"],
+            agents_used=[
+                "router",
+                *dict.fromkeys(r.agent for r in results),
+                *(["personality"] if merged else []),
+            ],
             sources=list({s.url: s for r in results for s in r.sources}.values()),
             handoff=next((r.handoff for r in results if r.handoff), None),
             tool_calls=[c for r in results for c in r.tool_calls],
         )
+
+    @staticmethod
+    def _notices(request: Request, results: list[AgentResult]) -> list[str]:
+        """What the customer must know in every case: fixed text, never left to a model."""
+        notices = []
+        answered = any(r.text and r.agent != "escalation" for r in results)
+        if answered and any(r.status == "failed" for r in results):
+            notices.append(text_for("partly_unavailable", request.language))
+        if handed_over := [r.text for r in results if r.handoff]:
+            notices += handed_over
+        elif any(r.status == "unresolved" for r in results):
+            notices.append(text_for("offer_human", request.language))
+        return notices
 
     async def _execute(self, request: Request, plan: RoutePlan) -> list[AgentResult]:
         # A handoff always goes last, so the human receives what the other agents found.

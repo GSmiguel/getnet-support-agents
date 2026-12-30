@@ -1,9 +1,11 @@
 """When does the money arrive? Pure date arithmetic, never left to the LLM.
 
 Reduced plans follow Getnet's published rules (get-ajuda/receba-ja/plano-de-recebimento-reduzido):
-same day for sales until 21h, 2 business days, or 30 days. ASSUMPTIONS for this demo, not published
-there: debit under the "standard" and "thirty_days" plans settles in 1 business day; a same-day sale
-after 21h settles the next day; standard credit settles 31 days after the sale per instalment.
+same day for sales until 21h, 2 business days, or 30 days, for credit and voucher. The rules do not
+mention debit there; the Get Tap page gives 1 business day for prepaid debit next to 2 for credit.
+ASSUMPTIONS for this demo: debit settles in 1 business day on every plan except same-day, which pays
+it like the other sales; a same-day sale after 21h settles the next day; standard credit settles 31
+days after the sale per instalment.
 """
 
 from datetime import date, datetime, time, timedelta
@@ -46,10 +48,10 @@ def settlement_dates(sold_at: datetime, method: str, installments: int, plan: st
         return [day]
     if plan == "same_day":
         return [day if sold_at.time() <= SAME_DAY_CUTOFF else day + timedelta(days=1)]
+    if method == "debit":  # a reduced plan never makes debit slower
+        return [add_business_days(day, 1)]
     if plan == "two_business_days":
         return [add_business_days(day, 2)]
-    if method == "debit":
-        return [add_business_days(day, 1)]
     if method == "voucher":
         return [next_business_day(day + timedelta(days=VOUCHER_DAYS))]
     if plan == "thirty_days":
@@ -65,10 +67,10 @@ def settlement_rule(sold_at: datetime, method: str, plan: str) -> str:
         if sold_at.time() <= SAME_DAY_CUTOFF:
             return "same-day plan: sale made until 21h, paid the same day"
         return "same-day plan: sale made after the 21h cutoff, paid the next day"
-    if plan == "two_business_days":
-        return "paid 2 business days after the sale, skipping weekends and bank holidays"
     if method == "debit":
         return "debit is paid 1 business day after the sale"
+    if plan == "two_business_days":
+        return "paid 2 business days after the sale, skipping weekends and bank holidays"
     if method == "voucher":
         return f"voucher is paid {VOUCHER_DAYS} days after the sale, moved to a business day"
     if plan == "thirty_days":
