@@ -47,20 +47,11 @@ curl -s localhost:8000/chat -H 'content-type: application/json' \
 
 Customers are fictional: `cliente1988`, `cliente2001`, `cliente3050` and `cliente4400`. The model of each agent is set in `.env`.
 
-## Tests and results
+## Tests
 
 ```bash
 uv run pytest    # 68 tests; no API key or Docker needed
 ```
-
-The answers were also evaluated with the real model, on 40 questions graded by another LLM call:
-
-| | Run 1 | Run 2 | Run 3 (current) |
-|---|---|---|---|
-| Right agents | 95% | 100% | 100% |
-| Correct, supported answers | 88% | 97.5% | 100% |
-
-Prompts, code and some grading rules changed between runs, and replies vary, so 100% means no failure in one run, not that it never fails. [Report](evals/report.md) · [What changed](docs/DETAILS.md#evaluation)
 
 ## Main choices
 
@@ -72,7 +63,7 @@ Prompts, code and some grading rules changed between runs, and replies vary, so 
 
 **Main limitation:** there is no login. In production, `user_id` must come from a verified token.
 
-More: [technical details](docs/DETAILS.md) · [original plan](PLAN.md)
+More: [technical details](docs/DETAILS.md) · [evaluation report](evals/report.md) · [original plan](PLAN.md)
 
 ---
 
@@ -125,20 +116,11 @@ curl -s localhost:8000/chat -H 'content-type: application/json' \
 
 Os clientes são fictícios: `cliente1988`, `cliente2001`, `cliente3050` e `cliente4400`. O modelo de cada agente é definido no `.env`.
 
-## Testes e resultados
+## Testes
 
 ```bash
 uv run pytest    # 68 testes; sem chave de API nem Docker
 ```
-
-As respostas também foram avaliadas com o modelo real, em 40 perguntas corrigidas por outra chamada de LLM:
-
-| | Rodada 1 | Rodada 2 | Rodada 3 (atual) |
-|---|---|---|---|
-| Agentes certos | 95% | 100% | 100% |
-| Respostas corretas e com evidência | 88% | 97,5% | 100% |
-
-Prompts, código e alguns critérios de correção mudaram entre as rodadas, e as respostas variam. Por isso, 100% significa nenhuma falha em uma rodada, não que o sistema nunca erra. [Relatório](evals/report.md) · [O que mudou](docs/DETAILS.md#avaliação)
 
 ## Principais escolhas
 
@@ -150,4 +132,4 @@ Prompts, código e alguns critérios de correção mudaram entre as rodadas, e a
 
 **Principal limitação:** não há login. Em produção, o `user_id` precisa vir de um token verificado.
 
-Mais: [detalhes técnicos](docs/DETAILS.md) · [plano original (em inglês)](PLAN.md)
+Mais: [detalhes técnicos](docs/DETAILS.md) · [relatório da avaliação](evals/report.md) · [plano original (em inglês)](PLAN.md)
