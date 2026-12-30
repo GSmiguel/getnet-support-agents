@@ -12,6 +12,13 @@ class Settings(BaseSettings):
     database_url: str = "postgresql://getnet:getnet@localhost:5432/getnet"
     anthropic_api_key: str | None = None
 
+    auth_secret: str | None = None  # signs the tokens that say who is calling
+    token_ttl_minutes: int = 60
+    rate_limit_per_minute: int = 20  # per customer
+
+    conversation_ttl_hours: int = 24  # without messages; then a new conversation starts
+    conversation_retention_days: int = 30  # then it is deleted
+
     # One model/effort per agent, so cost and latency can be tuned against the evals.
     router_model: str = "claude-opus-5-6"
     router_effort: Effort = "low"
@@ -28,7 +35,10 @@ class Settings(BaseSettings):
     llm_max_retries: int = 1
     max_tokens: int = 8000
     max_agent_turns: int = 6
+    # In the recorded evaluation runs the Router took at most 3 s and a whole request 28 s.
+    router_timeout_s: float = 20
     step_timeout_s: float = 60
+    closing_timeout_s: float = 30  # no step may use it: it opens the ticket and writes the reply
     request_timeout_s: float = 120
 
     embedding_model: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"

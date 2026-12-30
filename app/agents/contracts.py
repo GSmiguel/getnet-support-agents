@@ -1,8 +1,12 @@
 """Messages exchanged between the orchestrator and the agents."""
 
+import asyncio
+import math
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel, Field
 
@@ -10,6 +14,7 @@ from app.llm.client import Source
 from app.tools.handoff import Handoff
 
 AgentName = Literal["knowledge", "customer_support", "escalation"]
+Author = Literal["customer", "assistant", "operator"]
 
 
 class Step(BaseModel):
@@ -33,12 +38,25 @@ class RoutePlan(BaseModel):
     steps: list[Step] = Field(description="1 to 3 steps, or empty when safety is not 'ok'.")
 
 
+@dataclass(frozen=True)
+class Message:
+    author: Author
+    text: str
+
+
 @dataclass
 class Request:
     message: str
     user_id: str
     now: datetime
     language: str = "pt"
+    history: Sequence[Message] = ()  # earlier messages, oldest first
+    conversation_id: UUID | None = None
+    shared: bool = False  # whether another agent answers part of the same message
+    deadline: float = math.inf  # event loop time by which the current step must have answered
+
+    def time_left(self) -> float:
+        return max(0, self.deadline - asyncio.get_running_loop().time())
 
 
 @dataclass

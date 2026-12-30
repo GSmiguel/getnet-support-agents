@@ -40,3 +40,11 @@ async def test_other_subject_customer_or_old_ticket_opens_a_new_one(queue, sql):
     sql("UPDATE handoffs SET created_at = now() - interval '61 minutes'")
     protocols.add((await queue.create("cliente1988", args("D"), "t")).protocol)
     assert len(protocols) == 4
+
+
+async def test_queue_itself_refuses_to_continue_the_ticket_of_another_customer(queue, sql):
+    theirs = await queue.create("cliente2001", args("Deles."), "t1")
+    mine = await queue.create("cliente1988", args("Meu."), "t2", continues=theirs.protocol)
+    assert mine.protocol != theirs.protocol
+    ((summary,),) = sql("SELECT summary FROM handoffs WHERE protocol = %s", theirs.protocol)
+    assert summary == "Deles."

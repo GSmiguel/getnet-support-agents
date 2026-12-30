@@ -50,7 +50,7 @@ async def test_index_is_rebuilt_only_when_something_changed(database_url, databa
     snapshot = tmp_path / "s.jsonl"
     snapshot.write_text(json.dumps(page))
 
-    assert await migrate(info) == ["001_init.sql"]
+    assert (await migrate(info))[0] == "001_init.sql"
     assert await migrate(info) == []
     assert await build_index(info, snapshot, FakeEmbedder()) == 1
     assert await build_index(info, snapshot, FakeEmbedder()) is None

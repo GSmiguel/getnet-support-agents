@@ -11,13 +11,10 @@ from app.tools.customer import CustomerTools
 class CustomerSupportAgent:
     """Answers questions about the customer's own account, sales, deposits and terminals."""
 
-    def __init__(
-        self, llm: LLM, config: ModelConfig, pool: AsyncConnectionPool, check_timeout_s: float
-    ):
+    def __init__(self, llm: LLM, config: ModelConfig, pool: AsyncConnectionPool):
         self._llm = llm
         self._config = config
         self._pool = pool
-        self._check_timeout_s = check_timeout_s
 
     async def run(self, request: Request, step: Step, previous: list[AgentResult]) -> AgentResult:
         unresolved = Unresolved()
@@ -34,11 +31,10 @@ class CustomerSupportAgent:
             "customer_support",
             run.text,
             known,
-            request.language,
+            request,
             lambda figures: rewrite_from(
                 self._llm, "customer_support", self._config, "support", run.text, known, figures
             ),
-            self._check_timeout_s,
         )
         return AgentResult(
             "customer_support",

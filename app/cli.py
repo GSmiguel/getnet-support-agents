@@ -1,10 +1,13 @@
-"""Operational commands: python -m app.cli {setup,crawl,index,search}."""
+"""Operational commands: python -m app.cli {setup,crawl,index,search,token}."""
 
 import argparse
 import asyncio
 import logging
+from datetime import timedelta
 from pathlib import Path
+from typing import get_args
 
+from app.api.auth import Role, Tokens
 from app.config import get_settings
 from app.db.pool import create_pool, migrate, seed
 from app.rag.crawler import crawl
@@ -21,9 +24,17 @@ async def main() -> None:
     commands.add_parser("index", help="force a rebuild of the search index")
     search = commands.add_parser("search", help="inspect retrieval results")
     search.add_argument("query")
+    token = commands.add_parser("token", help="issue a token for the demo, as a login would")
+    token.add_argument("subject", help="customer user_id, or the operator's name")
+    token.add_argument("--role", choices=get_args(Role), default="customer")
     args = parser.parse_args()
 
     settings = get_settings()
+    if args.command == "token":
+        ttl = timedelta(minutes=settings.token_ttl_minutes)
+        print(Tokens(settings.auth_secret).issue(args.subject, args.role, ttl))
+        return
+
     snapshot = Path(settings.snapshot_path)
     if args.command == "crawl":
         print(f"{await crawl(snapshot)} pages saved to {snapshot}")

@@ -12,11 +12,14 @@ from app.db.pool import create_pool
 from app.rag.embeddings import Embedder
 from app.rag.retriever import Retriever
 
-DATASET = Path(__file__).parent / "dataset.jsonl"
+# dataset: the known cases, seen while the prompts were written. holdout: questions that were never
+# used to change anything. A holdout case that leads to a change moves to dataset.
+SPLITS = ("dataset", "holdout")
 
 
-def load_cases() -> list[dict]:
-    return [json.loads(line) for line in DATASET.read_text().splitlines() if line]
+def load_cases(split: str) -> list[dict]:
+    lines = (Path(__file__).parent / f"{split}.jsonl").read_text().splitlines()
+    return [json.loads(line) | {"split": split} for line in lines if line]
 
 
 def rank(urls: list[str], expected: list[str]) -> int | None:
@@ -27,10 +30,11 @@ def rank(urls: list[str], expected: list[str]) -> int | None:
 async def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--min-hit5", type=float, default=0, help="exit 1 below this hit@5")
-    minimum = parser.parse_args().min_hit5
+    parser.add_argument("--split", choices=SPLITS, default="dataset")
+    args = parser.parse_args()
     settings = get_settings()
     embedder = Embedder(settings.embedding_model, settings.embedding_cache_dir)
-    cases = [c for c in load_cases() if c.get("urls")]
+    cases = [c for c in load_cases(args.split) if c.get("urls")]
     async with create_pool(settings.database_url) as pool:
         retriever = Retriever(pool, embedder)
         for label, field in (("router query (pt)", "query_pt"), ("raw message", "message")):
@@ -48,8 +52,8 @@ async def main() -> None:
             print(
                 f"{label}: n={n} hit@1={hit1 / n:.0%} hit@5={hit5 / n:.0%} mrr={reciprocal / n:.2f}"
             )
-            if field == "query_pt" and hit5 / n < minimum:
-                sys.exit(f"hit@5 {hit5 / n:.0%} is below the minimum {minimum:.0%}")
+            if field == "query_pt" and hit5 / n < args.min_hit5:
+                sys.exit(f"hit@5 {hit5 / n:.0%} is below the minimum {args.min_hit5:.0%}")
             for miss in misses:
                 print("  miss", miss)
 

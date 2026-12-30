@@ -26,6 +26,13 @@ NOT_FOUND = json.dumps(
 )
 
 
+TICKET_STATUS = {
+    "open": "waiting for a person to take it",
+    "in_progress": "with a person now",
+    "closed": "closed by the person who handled it",
+}
+MAX_TICKETS = 5
+MAX_OPERATOR_MESSAGES = 20
 NO_BANK_ACCOUNT = "none registered: deposits cannot be made until one is added"
 
 
@@ -72,6 +79,7 @@ class CustomerTools:
         self._user_id = user_id
         self._today = now.date()
         self._time = now.time()
+        self._zone = now.tzinfo
 
     async def _fetch(self, sql: str, **params) -> list[dict]:
         async with self._pool.connection() as conn:
@@ -192,6 +200,42 @@ class CustomerTools:
         rows = await self._fetch("SELECT * FROM terminals WHERE user_id = %(user_id)s ORDER BY id")
         return _dump([{k: v for k, v in row.items() if k != "user_id"} for row in rows])
 
+    async def tickets(self, _: NoArgs) -> str:
+        """From every conversation of the customer. The summary and the resolution stay out: they
+        are notes between operators."""
+        tickets = await self._fetch(
+            "SELECT protocol, category, status, created_at, closed_at FROM handoffs"
+            " WHERE user_id = %(user_id)s ORDER BY created_at DESC LIMIT %(limit)s",
+            limit=MAX_TICKETS,
+        )
+        messages = await self._fetch(
+            "SELECT m.protocol, m.created_at, m.text FROM messages m JOIN handoffs h"
+            " USING (protocol) WHERE h.user_id = %(user_id)s AND m.author = 'operator'"
+            " ORDER BY m.id DESC LIMIT %(limit)s",
+            limit=MAX_OPERATOR_MESSAGES,
+        )
+
+        def local(when: datetime | None) -> str | None:
+            return f"{when.astimezone(self._zone):%A, %Y-%m-%d %H:%M}" if when else None
+
+        return _dump(
+            [
+                {
+                    "protocol": t["protocol"],
+                    "subject": t["category"],
+                    "status": TICKET_STATUS[t["status"]],
+                    "opened_at": local(t["created_at"]),
+                    "closed_at": local(t["closed_at"]),
+                    "what_the_person_wrote": [
+                        {"sent_at": local(m["created_at"]), "text": m["text"]}
+                        for m in reversed(messages)
+                        if m["protocol"] == t["protocol"]
+                    ],
+                }
+                for t in tickets
+            ]
+        )
+
     def tools(self) -> list[Tool]:
         return [
             Tool(
@@ -223,5 +267,12 @@ class CustomerTools:
                 "battery, last error code and minutes since last contact.",
                 NoArgs,
                 self.terminals,
+            ),
+            Tool(
+                "get_support_tickets",
+                "The customer's latest tickets with human agents, from this and earlier "
+                "conversations: protocol, status and what the person wrote to the customer.",
+                NoArgs,
+                self.tickets,
             ),
         ]

@@ -5,7 +5,7 @@ from pathlib import Path
 from pgvector.psycopg import register_vector_async
 from psycopg import AsyncConnection
 
-from app.rag import chunking, parser
+from app.rag import chunking, fees, parser
 from app.rag.chunking import chunk_sections, windows
 from app.rag.embeddings import Embedder
 from app.rag.parser import Section
@@ -16,7 +16,7 @@ FTS_CONFIG = {"br": "portuguese", "en": "english"}
 def fingerprint(snapshot: Path, model: str) -> str:
     digest = hashlib.sha256(snapshot.read_bytes())
     digest.update(model.encode())
-    for module in (chunking, parser):
+    for module in (chunking, fees, parser):
         digest.update(Path(module.__file__).read_bytes())
     return digest.hexdigest()
 
