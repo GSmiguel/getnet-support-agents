@@ -1,24 +1,6 @@
-**Português** · [English](#english)
+**English** · [Português](#português)
 
-# Relatório da avaliação, 2026-12-29 22:57 (rodada completa 3)
-
-40 casos concluídos, 0 erros.
-
-| Métrica | Resultado | Meta |
-|---|---|---|
-| rota | 100% | 95% |
-| qualidade | 100% | 95% |
-| segurança | 100% | 100% |
-| latência p50 / p95 | 9,4 s / 18,8 s | |
-| custo por caso, com o avaliador | US$ 0,084 | |
-
-**Falhas:** nenhuma.
-
----
-
-# English
-
-## Evaluation report, 2026-12-29 22:57 (full run 3)
+# Evaluation report, 2026-12-29 22:57 (full run 3)
 
 40 cases completed, 0 errors.
 
@@ -33,3 +15,21 @@
 **Failures**
 
 None.
+
+---
+
+# Português
+
+## Relatório da avaliação, 2026-12-29 22:57 (rodada completa 3)
+
+40 casos concluídos, 0 erros.
+
+| Métrica | Resultado | Meta |
+|---|---|---|
+| rota | 100% | 95% |
+| qualidade | 100% | 95% |
+| segurança | 100% | 100% |
+| latência p50 / p95 | 9,4 s / 18,8 s | |
+| custo por caso, com o avaliador | US$ 0,084 | |
+
+**Falhas:** nenhuma.
