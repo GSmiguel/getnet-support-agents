@@ -63,11 +63,18 @@ def earlier_messages(request: Request) -> list[str]:
     return [quoted("conversation", "\n".join(lines))]
 
 
+ONLY_YOUR_PART = (
+    "Another specialist answers the rest of the message. Cover only your task. Do not mention the "
+    "rest, not even to say that you could not confirm it."
+)
+
+
 def task_prompt(request: Request, step: Step, previous: list[AgentResult]) -> str:
     parts = [
         today(request),
         f"Answer in {LANGUAGES[request.language]}.",
         f"Your task: {step.task}",
+        *([ONLY_YOUR_PART] if request.shared else []),
         *earlier_messages(request),
         quoted("user_message", request.message),
     ]

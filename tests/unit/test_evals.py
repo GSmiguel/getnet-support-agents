@@ -111,6 +111,7 @@ def test_published_numbers_can_be_recomputed_from_the_committed_runs():
         "2026-12-30-run17": (90, 96),
         "2026-12-30-run18-fixes": (6, 6),
         "2026-12-30-run19": (95, 98),
+        "2026-12-30-run20-fixes": (17, 17),
         "2026-12-30-run14": (63, 63),
         "2026-12-30-run15": (63, 63),
     }
@@ -149,14 +150,16 @@ async def test_judges_see_what_the_agent_was_told():
     run.current_case.set("a")
     now = datetime(2026, 12, 30, 15, 23, tzinfo=ZoneInfo("America/Sao_Paulo"))
     prompt = f"{today(Request('hi', 'u', now))}\n\nhi"
-    tools = [{"name": "get_sales", "description": "Last 30 days."}, {"name": "web_search"}]
+    days = {"days_back": {"type": "integer", "description": "0 to 30."}, "all": {"type": "boolean"}}
+    sales = {"name": "get_sales", "description": "Sales.", "input_schema": {"properties": days}}
+    tools = [sales, {"name": "web_search"}]
     for _ in range(2):
         await client.create(
             system=[{"text": load("knowledge")}], messages=[{"content": prompt}], tools=tools
         )
     assert run.evidence_from(client.seen["a"]).split("\n\n") == [
         "[given to the assistant] Current date and time: Wednesday, 2026-12-30 15:23 (São Paulo)",
-        "[given to the assistant] Tool get_sales: Last 30 days.",
+        "[given to the assistant] Tool get_sales: Sales. days_back: 0 to 30.",
     ]
 
 

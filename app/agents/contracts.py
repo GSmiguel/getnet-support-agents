@@ -52,6 +52,7 @@ class Request:
     language: str = "pt"
     history: Sequence[Message] = ()  # earlier messages, oldest first
     conversation_id: UUID | None = None
+    shared: bool = False  # whether another agent answers part of the same message
     deadline: float = math.inf  # event loop time by which the current step must have answered
 
     def time_left(self) -> float:

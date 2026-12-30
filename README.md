@@ -55,7 +55,7 @@ Customers are fictional: `cliente1988`, `cliente2001`, `cliente3050` and `client
 ## Tests
 
 ```bash
-uv run pytest    # 358 tests; no API key or Docker needed
+uv run pytest    # 360 tests; no API key or Docker needed
 ```
 
 ## Main choices
@@ -69,7 +69,7 @@ uv run pytest    # 358 tests; no API key or Docker needed
 - **One Postgres** for search, customers, conversations and tickets.
 - **LLM tools:** the agents use Claude's structured outputs, tool use, citations and web search. The project itself was built with Claude Code.
 
-**Main limitations:** in the latest full evaluation, 95 of 98 replies passed (27 of 27 on questions never used for tuning), with one run per case. The three failures are still open: the main one is a help page that the search only finds with certain words. Tokens are signed with a shared secret; in production they would come from an identity provider.
+**Main limitations:** in the latest full evaluation, 95 of 98 replies passed (27 of 27 on questions never used for tuning), with one run per case. The three failures were then fixed and passed 3 times out of 3, but not all cases were run again after that. Tokens are signed with a shared secret; in production they would come from an identity provider.
 
 More: [technical details](docs/DETAILS.md) · [evaluation report](evals/report.md) · [original plan](PLAN.md)
 
@@ -132,7 +132,7 @@ Os clientes são fictícios: `cliente1988`, `cliente2001`, `cliente3050` e `clie
 ## Testes
 
 ```bash
-uv run pytest    # 358 testes; sem chave de API nem Docker
+uv run pytest    # 360 testes; sem chave de API nem Docker
 ```
 
 ## Principais escolhas
@@ -146,6 +146,6 @@ uv run pytest    # 358 testes; sem chave de API nem Docker
 - **Um só Postgres** para busca, clientes, conversas e chamados.
 - **Ferramentas de LLM:** os agentes usam saídas estruturadas, ferramentas, citações e busca web do Claude. O próprio projeto foi construído com o Claude Code.
 
-**Principais limitações:** na última avaliação completa, 95 de 98 respostas passaram (27 de 27 em perguntas nunca usadas para ajuste), com uma execução por caso. As três falhas continuam em aberto: a principal é uma página de ajuda que a busca só encontra com certas palavras. Os tokens são assinados com um segredo compartilhado; em produção viriam de um provedor de identidade.
+**Principais limitações:** na última avaliação completa, 95 de 98 respostas passaram (27 de 27 em perguntas nunca usadas para ajuste), com uma execução por caso. As três falhas foram corrigidas depois e passaram 3 vezes em 3, mas nem todos os casos rodaram de novo após isso. Os tokens são assinados com um segredo compartilhado; em produção viriam de um provedor de identidade.
 
 Mais: [detalhes técnicos](docs/DETAILS.md) · [relatório da avaliação](evals/report.md) · [plano original (em inglês)](PLAN.md)

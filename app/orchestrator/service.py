@@ -190,11 +190,12 @@ class Orchestrator:
         escalation = next((s for s in plan.steps if s.agent == "escalation"), None)
 
         results: list[AgentResult] = []
+        part = replace(request, shared=len(steps) > 1)
         for group in group_steps(steps):
             limit = self._time_for_step(end, keep=self._limits.closing_s)
             results += await asyncio.gather(
                 *(
-                    self._run_step(request, step, self._findings_for(step, results), limit)
+                    self._run_step(part, step, self._findings_for(step, results), limit)
                     for step in group
                 )
             )

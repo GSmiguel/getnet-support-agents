@@ -136,6 +136,12 @@ def evidence_from(calls: list[dict]) -> str:
     return "\n\n".join(parts)
 
 
+def argument_descriptions(tool: dict) -> list[str]:
+    """Limits of the data are often written there: "how many days to look back, 0 to 30"."""
+    arguments = tool.get("input_schema", {}).get("properties", {})
+    return [f"{name}: {a['description']}" for name, a in arguments.items() if "description" in a]
+
+
 class RecordingClient:
     """Passes requests through and keeps what the agents saw, for the judge."""
 
@@ -152,7 +158,7 @@ class RecordingClient:
         told = [
             *CLOCK.findall(str(request["messages"][0]["content"]))[:1],
             *(
-                f"Tool {t['name']}: {t['description']}"
+                " ".join([f"Tool {t['name']}: {t['description']}", *argument_descriptions(t)])
                 for t in request.get("tools", [])
                 if "description" in t
             ),

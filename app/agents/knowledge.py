@@ -28,6 +28,9 @@ WEB_FETCH = {
 }
 
 
+NEXT_FROM_FIRST_SEARCH = 3
+
+
 class SearchArgs(BaseModel):
     query: str = Field(description="Keywords in Brazilian Portuguese, as in Getnet's own pages.")
 
@@ -79,19 +82,25 @@ class KnowledgeAgent:
             # what an agent has read can end up in a search query.
             request = replace(request, history=())
         found: list[dict] = []
-        searches = 0
+        queries: list[str] = []
+
+        async def unseen(query: str, limit: int) -> list[dict]:
+            passages = await self._retriever.search(query, limit + len(found))
+            new = [r for r in map(as_search_result, passages) if r not in found][:limit]
+            found.extend(new)
+            return new
 
         async def search(args: SearchArgs) -> str | list[dict]:
-            """Only passages not seen yet, so that searching again always goes further."""
-            nonlocal searches
-            searches += 1
-            passages = await self._retriever.search(args.query, self._top_k + len(found))
-            results = [r for r in map(as_search_result, passages) if r not in found]
-            found.extend(new := results[: self._top_k])
+            """Only passages not seen yet, so that searching again always goes further. Other words
+            can push down a page that just missed the first search, so its next results come too."""
+            queries.append(args.query)
+            new = await unseen(args.query, self._top_k)
+            if len(queries) > 1:
+                new += await unseen(queries[0], NEXT_FROM_FIRST_SEARCH)
             return new or "No other results for this query."
 
         def search_again() -> str | None:
-            if on_web or searches > 1:
+            if on_web or len(queries) > 1:
                 return None
             return (
                 "Not recorded yet: only one search was made. Call search_knowledge_base with "

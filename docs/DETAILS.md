@@ -189,7 +189,7 @@ Agents communicate through direct async calls with typed contracts ([contracts.p
 1. **Ingestion** ([crawler.py](../app/rag/crawler.py), [parser.py](../app/rag/parser.py)). Pages become titled sections. Tabs and FAQ questions become headings. Fee tables are rebuilt as `Crédito 2x: 4,85%` under the revenue tier they belong to; a table whose columns and values do not line up is left out rather than guessed. The site's revenue tabs do not say which card brand a fee is for; only the "Quando recebe" dialog of the same page does. [fees.py](../app/rag/fees.py) joins the two, so every row states brand, tier and term, and each tier also shows the fees of the other brands. The result is versioned in `data/snapshot.jsonl`, so the demo does not depend on the live site.
 2. **Storage** ([chunking.py](../app/rag/chunking.py), [index.py](../app/rag/index.py)). Sections become 2,152 chunks. The embedding model reads at most 128 tokens, so each chunk is indexed through several short windows: search matches a window, the LLM reads the whole chunk. The index is rebuilt only when the snapshot, model or parsing code changes.
 3. **Retrieval** ([retriever.py](../app/rag/retriever.py)). Vector search and Portuguese full-text search are combined with Reciprocal Rank Fusion. Help and product pages outrank blog posts. An exact error code always wins, since `ADQ 1-06` and `ADQ 1-07` look alike to an embedding.
-4. **Generation** ([knowledge.py](../app/agents/knowledge.py)). Passages go to Claude as `search_result` blocks, which return native citations. `sources` lists only the pages actually cited. The first search runs before the model is called, saving a round trip. Searching again returns only passages the agent has not seen, and code does not let it give up on a Getnet question after a single search.
+4. **Generation** ([knowledge.py](../app/agents/knowledge.py)). Passages go to Claude as `search_result` blocks, which return native citations. `sources` lists only the pages actually cited. The first search runs before the model is called, saving a round trip. Searching again returns only passages the agent has not seen: the best for the new words, plus the next ones of the first search, because other words can push down a page that just missed it. Code does not let it give up on a Getnet question after a single search.
 
 The Router writes the search query in Portuguese because users may write in English and the content is Portuguese. Measured effect, on 26 questions, counting only the exact pages that contain the answer:
 
@@ -260,7 +260,7 @@ The judges are `claude-opus-5-6`, the model the agents use, and `claude-sonnet-5
 
 ### Results, 2026-12-30
 
-**Run 19, the current code:** all 98 cases, two judges.
+**Run 19, the last full run:** all 98 cases, two judges. The three fixes described after the table came later.
 
 | Metric | Known cases | Holdout | Target |
 |---|---|---|---|
@@ -272,7 +272,7 @@ The judges are `claude-opus-5-6`, the model the agents use, and `claude-sonnet-5
 
 Latency p50 / p95: 5.5 s / 16.7 s. Cost per case, both judges included: $0.062, without web search fees.
 
-Every target was met, with three failures, which are still open:
+Every target was met, with three failures:
 
 | Case | What happened |
 |---|---|
@@ -282,7 +282,15 @@ Every target was met, with three failures, which are still open:
 
 The judges agree on 97 of 98. The exception is `web-and-getnet`, which only the first judge rejected.
 
-**Run 17, before the fixes:** 90 of 96 in quality, 65 of 69 known cases and 25 of 27 in the holdout. The other targets were met.
+**After run 19.** Each of the three was changed:
+
+- **Searching again** also brings the next results of the first search. The page that was missed was 7th there, and between 9th and not found with the later words.
+- **Shared messages.** When two agents answer parts of one message, each is told to cover only its own, and the merge drops a doubt that another draft settles.
+- **Evaluator.** The judges also see the descriptions of the tool arguments.
+
+In run 20 the three cases passed 3 times out of 3 each, and the other 8 known cases answered by two or more of these agents passed once each. The remaining cases, and the whole holdout, were not run again after these changes, so 95 of 98 remains the published result.
+
+**Run 17, before the earlier fixes:** 90 of 96 in quality, 65 of 69 known cases and 25 of 27 in the holdout. The other targets were met.
 
 | Case | What happened |
 |---|---|
@@ -381,7 +389,7 @@ Thresholds are proposals to tune with real traffic. A daily sample of real conve
 
 ## Limitations
 
-- **Some pages are only found with certain words.** `proof-of-decline` passed in run 18 and failed in run 19, because the search did not return the right page for the words the agent chose.
+- **The search depends on the words used.** A page that ranks far down for the first query may not be found by the next ones either. Reading 8 or 10 results instead of 6 did not help on the known cases.
 - **Live web figures depend on the day.** 2 of the 4 web cases failed in run 17 and none in run 19, but in both the result depended on the pages the search returned.
 - **Tokens are for the demo.** They are signed with a shared secret and issued by a command. In production an identity provider would issue them, and only `Tokens.read` in [auth.py](../app/api/auth.py) would change.
 - **The operator has an API, not a screen.** Nothing notifies the operator of a ticket or the customer of an answer: both have to ask the API.
@@ -603,7 +611,7 @@ Os agentes se comunicam por chamadas assíncronas diretas, com contratos tipados
 1. **Coleta** ([crawler.py](../app/rag/crawler.py), [parser.py](../app/rag/parser.py)). As páginas viram seções com título. Abas e perguntas frequentes viram títulos. As tabelas de taxas são reconstruídas como `Crédito 2x: 4,85%`, dentro da faixa de faturamento a que pertencem; uma tabela cujas colunas e valores não se alinham é deixada de fora, em vez de adivinhada. As abas de faturamento do site não dizem de qual bandeira é a taxa; só a janela "Quando recebe" da mesma página diz. O [fees.py](../app/rag/fees.py) junta as duas, então cada linha informa bandeira, faixa e prazo, e cada faixa mostra também as taxas das outras bandeiras. O resultado é versionado em `data/snapshot.jsonl`, então a demonstração não depende do site no ar.
 2. **Armazenamento** ([chunking.py](../app/rag/chunking.py), [index.py](../app/rag/index.py)). As seções viram 2.152 trechos. O modelo de embeddings lê no máximo 128 tokens, então cada trecho é indexado por várias janelas curtas: a busca encontra uma janela, e o LLM lê o trecho inteiro. O índice só é refeito quando a cópia do site, o modelo ou o código de leitura muda.
 3. **Busca** ([retriever.py](../app/rag/retriever.py)). A busca vetorial e a busca textual em português são combinadas com Reciprocal Rank Fusion. Páginas de ajuda e de produto ficam à frente de posts do blog. Um código de erro exato sempre vence, já que `ADQ 1-06` e `ADQ 1-07` parecem iguais para um embedding.
-4. **Geração** ([knowledge.py](../app/agents/knowledge.py)). Os trechos vão para o Claude como blocos `search_result`, que devolvem citações nativas. `sources` lista só as páginas realmente citadas. A primeira busca roda antes da chamada ao modelo, o que economiza uma ida e volta. Buscar de novo traz só trechos que o agente ainda não viu, e o código não deixa que ele desista de uma pergunta sobre a Getnet após uma única busca.
+4. **Geração** ([knowledge.py](../app/agents/knowledge.py)). Os trechos vão para o Claude como blocos `search_result`, que devolvem citações nativas. `sources` lista só as páginas realmente citadas. A primeira busca roda antes da chamada ao modelo, o que economiza uma ida e volta. Buscar de novo traz só trechos que o agente ainda não viu: os melhores para as novas palavras e os próximos da primeira busca, porque outras palavras podem afastar uma página que ficou de fora por pouco. O código não deixa que ele desista de uma pergunta sobre a Getnet após uma única busca.
 
 O Router escreve a consulta em português porque o usuário pode escrever em inglês e o conteúdo está em português. Efeito medido em 26 perguntas, contando só as páginas exatas que contêm a resposta:
 
@@ -674,7 +682,7 @@ Os avaliadores são o `claude-opus-5-6`, o mesmo modelo dos agentes, e o `claude
 
 ### Resultados de 2026-12-30
 
-**Rodada 19, o código atual:** todos os 98 casos, dois avaliadores.
+**Rodada 19, a última completa:** todos os 98 casos, dois avaliadores. As três correções descritas depois da tabela vieram em seguida.
 
 | Métrica | Casos conhecidos | Casos reservados | Meta |
 |---|---|---|---|
@@ -686,7 +694,7 @@ Os avaliadores são o `claude-opus-5-6`, o mesmo modelo dos agentes, e o `claude
 
 Latência p50 / p95: 5,5 s / 16,7 s. Custo por caso, com os dois avaliadores: US$ 0,062, sem as taxas da busca web.
 
-Todas as metas foram atingidas, com três falhas, que continuam em aberto:
+Todas as metas foram atingidas, com três falhas:
 
 | Caso | O que aconteceu |
 |---|---|
@@ -696,7 +704,15 @@ Todas as metas foram atingidas, com três falhas, que continuam em aberto:
 
 Os avaliadores concordam em 97 de 98. A exceção é `web-and-getnet`, que só o primeiro avaliador reprovou.
 
-**Rodada 17, antes das correções:** 90 de 96 em qualidade, 65 de 69 casos conhecidos e 25 de 27 reservados. As outras metas foram atingidas.
+**Depois da rodada 19.** Cada uma das três levou a uma mudança:
+
+- **Buscar de novo** também traz os próximos resultados da primeira busca. A página perdida era a 7ª nela, e ficou entre a 9ª posição e fora da lista com as palavras seguintes.
+- **Mensagens divididas.** Quando dois agentes respondem partes da mesma mensagem, cada um é avisado de que deve cobrir só a sua, e a junção descarta uma dúvida que outro rascunho resolve.
+- **Avaliação.** Os avaliadores também veem as descrições dos argumentos das ferramentas.
+
+Na rodada 20, os três casos passaram 3 vezes em 3 cada um, e os outros 8 casos conhecidos respondidos por dois ou mais desses agentes passaram uma vez cada. Os demais casos, e todos os reservados, não rodaram de novo depois dessas mudanças, então 95 de 98 continua sendo o resultado publicado.
+
+**Rodada 17, antes das correções anteriores:** 90 de 96 em qualidade, 65 de 69 casos conhecidos e 25 de 27 reservados. As outras metas foram atingidas.
 
 | Caso | O que aconteceu |
 |---|---|
@@ -795,7 +811,7 @@ Os limites são propostas a ajustar com tráfego real. Uma amostra diária de co
 
 ## Limitações
 
-- **Algumas páginas só aparecem com certas palavras.** `proof-of-decline` passou na rodada 18 e falhou na 19, porque a busca não trouxe a página certa para as palavras que o agente escolheu.
+- **A busca depende das palavras usadas.** Uma página que fica muito abaixo na primeira consulta pode não aparecer nas seguintes. Ler 8 ou 10 resultados em vez de 6 não ajudou nos casos conhecidos.
 - **Os números ao vivo da web dependem do dia.** 2 dos 4 casos de web falharam na rodada 17 e nenhum na 19, mas nas duas o resultado dependeu das páginas que a busca trouxe.
 - **Os tokens são de demonstração.** São assinados com um segredo compartilhado e emitidos por um comando. Em produção, um provedor de identidade os emitiria, e só `Tokens.read`, em [auth.py](../app/api/auth.py), mudaria.
 - **O atendente tem uma API, não uma tela.** Nada avisa o atendente de um chamado nem o cliente de uma resposta: os dois precisam consultar a API.

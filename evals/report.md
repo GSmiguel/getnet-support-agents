@@ -22,7 +22,7 @@
 - `web-and-getnet`: gives the right rate, but says that it is the only source found, which is not true. Only the first judge noticed.
 - `missing-sales-forecast`: a right answer with a detail that the judges could not verify.
 
-The causes are in the [technical details](../docs/DETAILS.md#results-2026-12-30). Each reply and verdict is in [`runs/2026-12-30-run19.jsonl`](runs/2026-12-30-run19.jsonl); `python -m evals.metrics` recomputes the table.
+The three were fixed after this run and passed 3 times out of 3 (`runs/2026-12-30-run20-fixes.jsonl`). There is no full run after those fixes, so the table above stands. The causes are in the [technical details](../docs/DETAILS.md#results-2026-12-30). Each reply and verdict is in [`runs/2026-12-30-run19.jsonl`](runs/2026-12-30-run19.jsonl); `python -m evals.metrics` recomputes the table.
 
 ---
 
@@ -50,4 +50,4 @@ The causes are in the [technical details](../docs/DETAILS.md#results-2026-12-30)
 - `web-and-getnet`: dá a cotação certa, mas diz que é a única fonte encontrada, o que não é verdade. Só o primeiro avaliador percebeu.
 - `missing-sales-forecast`: resposta certa, com um detalhe que os avaliadores não tinham como conferir.
 
-As causas estão nos [detalhes técnicos](../docs/DETAILS.md#resultados-de-2026-12-30). Cada resposta e veredito está em [`runs/2026-12-30-run19.jsonl`](runs/2026-12-30-run19.jsonl); `python -m evals.metrics` recalcula a tabela.
+As três foram corrigidas depois desta rodada e passaram 3 vezes em 3 (`runs/2026-12-30-run20-fixes.jsonl`). Não há uma rodada completa após essas correções, então a tabela acima continua valendo. As causas estão nos [detalhes técnicos](../docs/DETAILS.md#resultados-de-2026-12-30). Cada resposta e veredito está em [`runs/2026-12-30-run19.jsonl`](runs/2026-12-30-run19.jsonl); `python -m evals.metrics` recalcula a tabela.
